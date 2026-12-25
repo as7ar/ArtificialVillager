@@ -15,7 +15,7 @@ This repository is at the Phase 1 foundation stage.
 - Paper plugin collects villager observations in bounded batches.
 - Observations include local block light, four directional light samples, hostile count and direction, health, day/night state, a candidate shelter, a measured safety urgency, and eight persistent personality traits.
 - A Tokio TCP service receives observations and returns action proposals.
-- Burn evaluates observations with a shared 35-64-32-3 multilayer perceptron.
+- Burn evaluates observations with a shared 38-64-32-6 multilayer perceptron.
 - The model is persisted as a Burnpack checkpoint and loaded on engine startup.
 - Nearby hostile mobs trigger an emergency retreat override.
 - Bukkit world access and movement remain on the main thread.
@@ -60,7 +60,7 @@ Paper server (Kotlin)
                │ JSON Lines over TCP
                ▼
 Rust engine (Tokio)
-  ├─ Shared Burn MLP (35-64-32-3)
+  ├─ Shared Burn MLP (38-64-32-6)
   ├─ Batched inference
   └─ Safety-aware action proposals
 ```
