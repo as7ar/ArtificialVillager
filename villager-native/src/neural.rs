@@ -6,7 +6,7 @@ use burn::{
 };
 use std::path::Path;
 
-pub const INPUTS: usize = 15;
+pub const INPUTS: usize = 35;
 pub const HIDDEN: usize = 64;
 pub const FEATURES: usize = 32;
 pub const ACTIONS: usize = 3;

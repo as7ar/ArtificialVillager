@@ -27,7 +27,7 @@ class ArtificialVillager : JavaPlugin() {
             requestTimeoutMs = config.getInt("engine.request-timeout-ms", 1000),
             executor = ioExecutor
         )
-        observer = VillagerObserver()
+        observer = VillagerObserver(this)
         actionController = ActionController(this)
         villagerAiController = VillagerAiController(this)
         server.pluginManager.registerEvents(villagerAiController, this)

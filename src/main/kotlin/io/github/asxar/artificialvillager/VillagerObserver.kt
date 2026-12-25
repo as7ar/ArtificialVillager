@@ -4,11 +4,19 @@ import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.block.Block
 import org.bukkit.entity.Monster
+import org.bukkit.persistence.PersistentDataType
+import org.bukkit.NamespacedKey
+import org.bukkit.plugin.java.JavaPlugin
 import org.bukkit.entity.memory.MemoryKey
 import org.bukkit.entity.Villager
 import kotlin.math.sqrt
 
-class VillagerObserver {
+class VillagerObserver(private val plugin: JavaPlugin) {
+    private val personalityKeys = listOf(
+        "brave", "cowardly", "social", "introverted",
+        "industrious", "curious", "generous", "greedy"
+    ).associateWith { NamespacedKey(plugin, "personality.$it") }
+
     fun collect(worlds: List<World>, limit: Int): List<VillagerObservation> {
         return worlds.asSequence()
             .flatMap { it.getEntitiesByClass(Villager::class.java).asSequence() }
@@ -50,10 +58,37 @@ class VillagerObserver {
                     shelterDz = shelter?.dz ?: 0.0,
                     shelterDistance = shelter?.distance ?: 0.0,
                     shelterScore = shelter?.score ?: 0.0,
-                    shelterIsHome = shelter?.isHome ?: false
+                    shelterIsHome = shelter?.isHome ?: false,
+                    needs = VillagerNeeds(
+                        safety = maxOf(
+                            if (hostiles.isNotEmpty()) 1.0f else 0.0f,
+                            ((4 - world.getBlockAt(x, y, z).lightLevel).coerceAtLeast(0) / 4.0).toFloat()
+                        ).coerceIn(0.0f, 1.0f)
+                    ),
+                    personality = loadPersonality(villager)
                 )
             }
             .toList()
+    }
+
+    private fun loadPersonality(villager: Villager): VillagerPersonality {
+        val container = villager.persistentDataContainer
+        val random = java.util.Random(villager.uniqueId.mostSignificantBits xor villager.uniqueId.leastSignificantBits)
+        val values = personalityKeys.mapValues { (_, key) ->
+            container.get(key, PersistentDataType.FLOAT) ?: random.nextFloat().also {
+                container.set(key, PersistentDataType.FLOAT, it)
+            }
+        }
+        return VillagerPersonality(
+            brave = values.getValue("brave"),
+            cowardly = values.getValue("cowardly"),
+            social = values.getValue("social"),
+            introverted = values.getValue("introverted"),
+            industrious = values.getValue("industrious"),
+            curious = values.getValue("curious"),
+            generous = values.getValue("generous"),
+            greedy = values.getValue("greedy")
+        )
     }
 
     private fun findShelter(villager: Villager): Shelter? {

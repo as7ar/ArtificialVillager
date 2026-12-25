@@ -4,7 +4,7 @@ use crate::neural::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 const DARK_LIGHT_THRESHOLD: u8 = 3;
 const MINIMUM_LIGHT_GAIN: u8 = 2;
@@ -38,6 +38,34 @@ pub struct Observation {
     pub shelter_score: f64,
     #[serde(default)]
     pub shelter_is_home: bool,
+    #[serde(default)]
+    pub needs: Needs,
+    #[serde(default)]
+    pub personality: Personality,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Needs {
+    pub hunger: Option<f32>,
+    pub energy: Option<f32>,
+    pub safety: Option<f32>,
+    pub social: Option<f32>,
+    pub wealth: Option<f32>,
+    pub comfort: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Personality {
+    pub brave: f32,
+    pub cowardly: f32,
+    pub social: f32,
+    pub introverted: f32,
+    pub industrious: f32,
+    pub curious: f32,
+    pub generous: f32,
+    pub greedy: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -253,6 +281,26 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         } else {
             0.0
         },
+        observation.needs.hunger.unwrap_or(0.0).clamp(0.0, 1.0),
+        observation.needs.energy.unwrap_or(0.0).clamp(0.0, 1.0),
+        observation.needs.safety.unwrap_or(0.0).clamp(0.0, 1.0),
+        observation.needs.social.unwrap_or(0.0).clamp(0.0, 1.0),
+        observation.needs.wealth.unwrap_or(0.0).clamp(0.0, 1.0),
+        observation.needs.comfort.unwrap_or(0.0).clamp(0.0, 1.0),
+        if observation.needs.hunger.is_some() { 1.0 } else { 0.0 },
+        if observation.needs.energy.is_some() { 1.0 } else { 0.0 },
+        if observation.needs.safety.is_some() { 1.0 } else { 0.0 },
+        if observation.needs.social.is_some() { 1.0 } else { 0.0 },
+        if observation.needs.wealth.is_some() { 1.0 } else { 0.0 },
+        if observation.needs.comfort.is_some() { 1.0 } else { 0.0 },
+        observation.personality.brave.clamp(0.0, 1.0),
+        observation.personality.cowardly.clamp(0.0, 1.0),
+        observation.personality.social.clamp(0.0, 1.0),
+        observation.personality.introverted.clamp(0.0, 1.0),
+        observation.personality.industrious.clamp(0.0, 1.0),
+        observation.personality.curious.clamp(0.0, 1.0),
+        observation.personality.generous.clamp(0.0, 1.0),
+        observation.personality.greedy.clamp(0.0, 1.0),
     ]
 }
 
@@ -308,6 +356,8 @@ mod tests {
             shelter_distance: 0.0,
             shelter_score: 0.0,
             shelter_is_home: false,
+            needs: Needs::default(),
+            personality: Personality::default(),
         }
     }
 
@@ -363,12 +413,17 @@ mod tests {
     }
 
     #[test]
-    fn observation_encoding_keeps_all_fifteen_features() {
+    fn observation_encoding_includes_needs_and_personality_features() {
         let sample = observation();
+        sample.needs.safety = Some(0.75);
         let encoded = encode(&sample);
 
-        assert_eq!(encoded.len(), INPUTS);
+        assert_eq!(encoded.len(), 35);
         assert_eq!(encoded[0], 2.0 / 15.0);
         assert_eq!(encoded[14], 0.0);
+        assert_eq!(encoded[15], 0.0);
+        assert_eq!(encoded[17], 0.75);
+        assert_eq!(encoded[23], 1.0);
+        assert_eq!(encoded[24], 0.0);
     }
 }

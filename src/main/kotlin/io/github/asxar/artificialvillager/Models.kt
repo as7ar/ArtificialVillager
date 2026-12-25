@@ -2,6 +2,26 @@ package io.github.asxar.artificialvillager
 
 import java.util.UUID
 
+data class VillagerNeeds(
+    val hunger: Float? = null,
+    val energy: Float? = null,
+    val safety: Float? = null,
+    val social: Float? = null,
+    val wealth: Float? = null,
+    val comfort: Float? = null
+)
+
+data class VillagerPersonality(
+    val brave: Float,
+    val cowardly: Float,
+    val social: Float,
+    val introverted: Float,
+    val industrious: Float,
+    val curious: Float,
+    val generous: Float,
+    val greedy: Float
+)
+
 data class VillagerObservation(
     val id: UUID,
     val world: String,
@@ -22,7 +42,9 @@ data class VillagerObservation(
     val shelterDz: Double,
     val shelterDistance: Double,
     val shelterScore: Double,
-    val shelterIsHome: Boolean
+    val shelterIsHome: Boolean,
+    val needs: VillagerNeeds,
+    val personality: VillagerPersonality
 )
 
 data class VillagerDecision(
