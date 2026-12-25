@@ -3,6 +3,7 @@ package io.github.asxar.artificialvillager
 import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.block.Block
+import org.bukkit.block.data.Ageable
 import org.bukkit.entity.Monster
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.NamespacedKey
@@ -37,6 +38,7 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
                     location.toVector().subtract(it.location.toVector()).setY(0.0).normalize()
                 }
                 val shelter = findShelter(villager)
+                val foodSource = findFoodSource(villager)
                 val safety = maxOf(
                     if (hostiles.isNotEmpty()) 1.0f else 0.0f,
                     ((4 - world.getBlockAt(x, y, z).lightLevel).coerceAtLeast(0) / 4.0).toFloat()
@@ -67,6 +69,10 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
                     shelterScore = shelter?.score ?: 0.0,
                     shelterIsHome = shelter?.isHome ?: false,
                     foodAvailable = needsManager.hasFood(villager),
+                    foodSourceAvailable = foodSource != null,
+                    foodSourceDx = foodSource?.dx ?: 0.0,
+                    foodSourceDz = foodSource?.dz ?: 0.0,
+                    foodSourceDistance = foodSource?.distance ?: 0.0,
                     needs = needs,
                     personality = loadPersonality(villager)
                 )
@@ -92,6 +98,33 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
             generous = values.getValue("generous"),
             greedy = values.getValue("greedy")
         )
+    }
+
+    private fun findFoodSource(villager: Villager): FoodSource? {
+        val origin = villager.location
+        val world = villager.world
+        var best: FoodSource? = null
+        for (x in origin.blockX - 12..origin.blockX + 12) {
+            for (z in origin.blockZ - 12..origin.blockZ + 12) {
+                if (!world.isChunkLoaded(x shr 4, z shr 4)) continue
+                for (y in origin.blockY - 2..origin.blockY + 2) {
+                    val block = world.getBlockAt(x, y, z)
+                    val ageable = block.blockData as? Ageable ?: continue
+                    if (ageable.age < ageable.maximumAge || block.type !in FOOD_CROPS) continue
+                    val dx = x + 0.5 - origin.x
+                    val dz = z + 0.5 - origin.z
+                    val distance = sqrt(dx * dx + dz * dz)
+                    if (best == null || distance < best.distance) best = FoodSource(dx, dz, distance)
+                }
+            }
+        }
+        return best
+    }
+
+    private data class FoodSource(val dx: Double, val dz: Double, val distance: Double)
+
+    private companion object {
+        val FOOD_CROPS = setOf(Material.WHEAT, Material.CARROTS, Material.POTATOES, Material.BEETROOTS)
     }
 
     private fun findShelter(villager: Villager): Shelter? {

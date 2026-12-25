@@ -6,16 +6,17 @@ use burn::{
 };
 use std::path::Path;
 
-pub const INPUTS: usize = 35;
+pub const INPUTS: usize = 38;
 pub const HIDDEN: usize = 64;
 pub const FEATURES: usize = 32;
-pub const ACTIONS: usize = 5;
+pub const ACTIONS: usize = 6;
 
 pub const ACTION_OBSERVE: usize = 0;
 pub const ACTION_SEEK_LIGHT: usize = 1;
 pub const ACTION_RETREAT: usize = 2;
 pub const ACTION_EAT: usize = 3;
 pub const ACTION_REST: usize = 4;
+pub const ACTION_GATHER_FOOD: usize = 5;
 
 #[derive(Module, Debug)]
 pub struct VillagerMlp {

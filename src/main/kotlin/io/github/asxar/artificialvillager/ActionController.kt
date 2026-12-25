@@ -43,6 +43,10 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
                 needsManager.startResting(villager)
                 return
             }
+            "gather_food" -> {
+                needsManager.stopResting(villager)
+                if (needsManager.harvestFoodNearby(villager)) return
+            }
             "retreat", "seek_light", "explore" -> needsManager.stopResting(villager)
             else -> return
         }
@@ -58,7 +62,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         val length = sqrt(dx * dx + dz * dz)
         if (length < 0.1) return
 
-        val travelDistance = if (decision.shelterTarget) {
+        val travelDistance = if (decision.shelterTarget || decision.foodTarget) {
             minOf(radius, decision.targetDistance.coerceAtLeast(1.0))
         } else {
             radius

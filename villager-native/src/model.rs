@@ -4,7 +4,7 @@ use crate::neural::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 const DARK_LIGHT_THRESHOLD: u8 = 3;
 const MINIMUM_LIGHT_GAIN: u8 = 2;
@@ -40,6 +40,14 @@ pub struct Observation {
     pub shelter_is_home: bool,
     #[serde(default)]
     pub food_available: bool,
+    #[serde(default)]
+    pub food_source_available: bool,
+    #[serde(default)]
+    pub food_source_dx: f64,
+    #[serde(default)]
+    pub food_source_dz: f64,
+    #[serde(default)]
+    pub food_source_distance: f64,
     #[serde(default)]
     pub needs: Needs,
     #[serde(default)]
@@ -82,6 +90,7 @@ pub struct Decision {
     pub shelter_target: bool,
     pub target_distance: f64,
     pub home_target: bool,
+    pub food_target: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -203,6 +212,22 @@ impl SharedPolicy {
                 0.0,
                 false,
             )
+        } else if observation.needs.hunger.unwrap_or(0.0) >= 0.72
+            && !observation.food_available
+            && observation.food_source_available
+        {
+            let length = (observation.food_source_dx.powi(2) + observation.food_source_dz.powi(2))
+                .sqrt()
+                .max(0.001);
+            (
+                "gather_food",
+                observation.food_source_dx / length,
+                observation.food_source_dz / length,
+                "need override: hunger is high; moving to mature crops".to_string(),
+                false,
+                observation.food_source_distance,
+                false,
+            )
         } else if observation.needs.energy.unwrap_or(0.0) >= 0.82 {
             (
                 "rest",
@@ -274,6 +299,7 @@ impl SharedPolicy {
             shelter_target,
             target_distance,
             home_target,
+            food_target: action == "gather_food",
         }
     }
 }
@@ -347,6 +373,9 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         observation.personality.curious.clamp(0.0, 1.0),
         observation.personality.generous.clamp(0.0, 1.0),
         observation.personality.greedy.clamp(0.0, 1.0),
+        if observation.food_source_available { 1.0 } else { 0.0 },
+        observation.food_source_dx.clamp(-16.0, 16.0) as f32 / 16.0,
+        observation.food_source_dz.clamp(-16.0, 16.0) as f32 / 16.0,
     ]
 }
 
@@ -403,6 +432,10 @@ mod tests {
             shelter_score: 0.0,
             shelter_is_home: false,
             food_available: false,
+            food_source_available: false,
+            food_source_dx: 0.0,
+            food_source_dz: 0.0,
+            food_source_distance: 0.0,
             needs: Needs::default(),
             personality: Personality::default(),
         }
@@ -469,6 +502,20 @@ mod tests {
     }
 
     #[test]
+    fn hungry_villager_moves_to_mature_crops() {
+        let policy = policy("gather-food");
+        let mut sample = observation();
+        sample.needs.hunger = Some(0.9);
+        sample.food_source_available = true;
+        sample.food_source_dx = 3.0;
+        sample.food_source_distance = 3.0;
+        let decision = policy.decide_batch(&[sample]).unwrap().remove(0);
+        assert_eq!(decision.action, "gather_food");
+        assert!(decision.food_target);
+        assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
+    }
+
+    #[test]
     fn low_energy_selects_rest() {
         let policy = policy("rest");
         let mut sample = observation();
@@ -482,12 +529,15 @@ mod tests {
         sample.needs.safety = Some(0.75);
         let encoded = encode(&sample);
 
-        assert_eq!(encoded.len(), 35);
+        assert_eq!(encoded.len(), 38);
         assert_eq!(encoded[0], 2.0 / 15.0);
         assert_eq!(encoded[14], 0.0);
         assert_eq!(encoded[15], 0.0);
         assert_eq!(encoded[17], 0.75);
         assert_eq!(encoded[23], 1.0);
         assert_eq!(encoded[24], 0.0);
+        assert_eq!(encoded[35], 0.0);
+        assert_eq!(encoded[36], 0.0);
+        assert_eq!(encoded[37], 0.0);
     }
 }

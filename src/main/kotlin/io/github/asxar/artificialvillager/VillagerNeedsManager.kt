@@ -3,6 +3,7 @@ package io.github.asxar.artificialvillager
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Villager
+import org.bukkit.block.data.Ageable
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.java.JavaPlugin
@@ -54,6 +55,33 @@ class VillagerNeedsManager(plugin: JavaPlugin) {
         return true
     }
 
+    fun harvestFoodNearby(villager: Villager): Boolean {
+        val origin = villager.location
+        val world = villager.world
+        val crop = (origin.blockX - 2..origin.blockX + 2)
+            .flatMap { x -> (origin.blockZ - 2..origin.blockZ + 2).map { z -> x to z } }
+            .flatMap { (x, z) -> (origin.blockY - 1..origin.blockY + 1).map { y -> world.getBlockAt(x, y, z) } }
+            .filter { it.type in FOOD_CROPS }
+            .filter { (it.blockData as? Ageable)?.let { age -> age.age >= age.maximumAge } == true }
+            .minByOrNull { it.location.distanceSquared(origin) }
+            ?: return false
+
+        val produce = when (crop.type) {
+            Material.WHEAT -> Material.WHEAT
+            Material.CARROTS -> Material.CARROT
+            Material.POTATOES -> Material.POTATO
+            Material.BEETROOTS -> Material.BEETROOT
+            else -> return false
+        }
+        val ageable = crop.blockData as Ageable
+        ageable.age = 0
+        crop.blockData = ageable
+        villager.inventory.addItem(ItemStack(produce, 1)).values.forEach {
+            world.dropItemNaturally(villager.location, it)
+        }
+        return true
+    }
+
     fun startResting(villager: Villager) {
         villager.pathfinder.stopPathfinding()
         villager.persistentDataContainer.set(restingKey, PersistentDataType.BYTE, 1)
@@ -61,6 +89,10 @@ class VillagerNeedsManager(plugin: JavaPlugin) {
 
     fun stopResting(villager: Villager) {
         villager.persistentDataContainer.set(restingKey, PersistentDataType.BYTE, 0)
+    }
+
+    private companion object {
+        val FOOD_CROPS = setOf(Material.WHEAT, Material.CARROTS, Material.POTATOES, Material.BEETROOTS)
     }
 
     private fun isFood(item: ItemStack?): Boolean =
