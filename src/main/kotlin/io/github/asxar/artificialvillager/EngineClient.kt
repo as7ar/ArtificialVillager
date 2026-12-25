@@ -28,6 +28,8 @@ class EngineClient(
     @Volatile
     private var engineAvailable = false
 
+    private var lastFailure: String? = null
+
     fun decide(
         observations: List<VillagerObservation>,
         callback: (List<VillagerDecision>) -> Unit
@@ -37,8 +39,11 @@ class EngineClient(
         executor.execute {
             val decisions = runCatching { request(buildDecisionRequest(observations)) }
                 .onFailure {
-                    val state = if (engineAvailable) "connection lost" else "unavailable"
-                    plugin.logger.warning("Rust AI engine is $state at $host:$port: ${it.message}. Retrying on the next cycle.")
+                    val failure = it.message ?: it.javaClass.simpleName
+                    if (engineAvailable || lastFailure != failure) {
+                        plugin.logger.warning("Rust AI engine unavailable at $host:$port: $failure. Retrying.")
+                    }
+                    lastFailure = failure
                     engineAvailable = false
                 }
                 .getOrNull() ?: return@execute
@@ -47,7 +52,7 @@ class EngineClient(
                 plugin.logger.info("Connected to Rust AI engine at $host:$port")
             }
             engineAvailable = true
-            plugin.logger.info("Rust AI engine processed ${observations.size} villagers and returned ${decisions.size} decisions.")
+            lastFailure = null
 
             plugin.server.scheduler.runTask(plugin, Runnable {
                 if (!closed && plugin.isEnabled) callback(decisions)

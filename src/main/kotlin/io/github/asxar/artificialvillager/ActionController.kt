@@ -26,7 +26,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         completeShelterIfReached(villager)
 
         val location = villager.location
-        if (plugin.config.getBoolean("logging.villager-details", true)) {
+        if (plugin.config.getBoolean("logging.villager-details", false)) {
             plugin.logger.info(
                 "Villager ${decision.id} at ${villager.world.name} " +
                     "(${"%.1f".format(location.x)}, ${"%.1f".format(location.y)}, ${"%.1f".format(location.z)}): " +
@@ -80,7 +80,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
 
         if (decision.shelterTarget) pendingShelters[decision.id] = destination.clone()
         villager.pathfinder.moveTo(destination, speed)
-        plugin.logger.info(
+        plugin.logger.fine(
             "Moving villager ${decision.id} toward " +
                 "${destination.world?.name} (${destination.blockX}, ${destination.blockY}, ${destination.blockZ})" +
                 if (decision.shelterTarget) " (shelter candidate)" else ""

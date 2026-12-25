@@ -18,4 +18,4 @@ debug-overlay:
   visibility-update-interval-ticks: 20
 
 logging:
-  villager-details: true
+  villager-details: false
