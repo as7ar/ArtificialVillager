@@ -117,7 +117,7 @@ class VillagerDebugOverlay(
         <yellow>Action: <white><action></white> <gray>(<confidence>)</gray>
         <aqua>Light: <light>/15  <red>Threats: <threats>
         <green>Needs</green>
-        Hunger <value_hunger>  Energy <value_energy>  Safety <value_safety>
+        Hunger <value_hunger>  Energy <value_energy>  Safety Need <value_safety>
         Social <value_social>  Wealth <value_wealth>  Comfort <value_comfort>
         <light_purple>Personality</light_purple>
         Brave <brave>  Cowardly <cowardly>
