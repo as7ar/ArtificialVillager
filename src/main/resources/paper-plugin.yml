@@ -2,5 +2,7 @@ name: ArtificialVillager
 version: '${version}'
 
 main: io.github.asxar.artificialvillager.ArtificialVillager
+bootstrapper: io.github.asxar.artificialvillager.ArtificialVillagerBootstrap
+loader: io.github.asxar.artificialvillager.ArtificialVillagerLoader
 api-version: '26.4.1'
 load: POSTWORLD
