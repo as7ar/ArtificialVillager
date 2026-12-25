@@ -14,7 +14,7 @@ class VillagerNeedsManager(plugin: JavaPlugin) {
     private val updatedKey = NamespacedKey(plugin, "needs.updated_at")
     private val restingKey = NamespacedKey(plugin, "needs.resting")
 
-    fun update(villager: Villager, nearbyVillagers: Int, safety: Float): VillagerNeeds {
+    fun update(villager: Villager, nearbyVillagers: Int, safety: Float, threatened: Boolean): VillagerNeeds {
         val data = villager.persistentDataContainer
         val now = System.currentTimeMillis()
         val previous = data.get(updatedKey, PersistentDataType.LONG) ?: now
@@ -25,7 +25,7 @@ class VillagerNeedsManager(plugin: JavaPlugin) {
 
         energy = if (resting) (energy - elapsed * 0.0012f).coerceAtLeast(0f)
             else (energy + elapsed * 0.00018f).coerceAtMost(1f)
-        if (safety >= 0.65f || energy <= 0.15f) resting = false
+        if (threatened || energy <= 0.15f) resting = false
 
         data.set(hungerKey, PersistentDataType.FLOAT, hunger)
         data.set(energyKey, PersistentDataType.FLOAT, energy)

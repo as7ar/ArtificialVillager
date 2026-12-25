@@ -45,7 +45,7 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
                 ).coerceIn(0f, 1f)
                 val nearbyVillagers = world.getNearbyEntities(location, 8.0, 4.0, 8.0)
                     .count { it is Villager && it.uniqueId != villager.uniqueId }
-                val needs = needsManager.update(villager, nearbyVillagers, safety)
+                val needs = needsManager.update(villager, nearbyVillagers, safety, hostiles.isNotEmpty())
 
                 VillagerObservation(
                     id = villager.uniqueId,
