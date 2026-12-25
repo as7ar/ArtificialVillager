@@ -226,10 +226,9 @@ impl SharedPolicy {
                 let shelter_available = observation.shelter_score >= MINIMUM_SHELTER_SCORE
                     && observation.shelter_distance > 1.5;
                 if shelter_available {
-                    let length = (observation.shelter_dx.powi(2)
-                        + observation.shelter_dz.powi(2))
-                    .sqrt()
-                    .max(0.001);
+                    let length = (observation.shelter_dx.powi(2) + observation.shelter_dz.powi(2))
+                        .sqrt()
+                        .max(0.001);
                     (
                         "retreat",
                         observation.shelter_dx / length,
@@ -274,7 +273,8 @@ impl SharedPolicy {
                         "observe",
                         0.0,
                         0.0,
-                        "dark area detected, but no meaningfully brighter adjacent direction".to_string(),
+                        "dark area detected, but no meaningfully brighter adjacent direction"
+                            .to_string(),
                         false,
                         0.0,
                         false,

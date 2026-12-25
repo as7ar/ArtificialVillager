@@ -1,5 +1,5 @@
 use crate::model::{Decision, EngineRequest, EngineResponse, SharedPolicy};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
