@@ -29,8 +29,14 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
                 val x = location.blockX
                 val y = location.blockY
                 val z = location.blockZ
-                val hostiles = world.getNearbyEntities(location, 12.0, 6.0, 12.0)
+                val nearbyHostiles = world.getNearbyEntities(location, 12.0, 6.0, 12.0)
                     .filterIsInstance<Monster>()
+                val protectedAtHome = isProtectedFrom(nearbyHostiles, villager)
+                val hostiles = if (protectedAtHome) {
+                    emptyList()
+                } else {
+                    nearbyHostiles.filter { it.hasLineOfSight(villager) }
+                }
                 val nearestHostile = hostiles.minByOrNull {
                     it.location.distanceSquared(location)
                 }
@@ -98,6 +104,24 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
             generous = values.getValue("generous"),
             greedy = values.getValue("greedy")
         )
+    }
+
+    private fun isProtectedFrom(hostiles: List<Monster>, villager: Villager): Boolean {
+        if (hostiles.isEmpty()) return false
+
+        val feet = villager.location.block
+        val roof = feet.getRelative(0, 2, 0)
+        val floor = feet.getRelative(0, -1, 0)
+        val walls = listOf(
+            feet.getRelative(1, 0, 0),
+            feet.getRelative(-1, 0, 0),
+            feet.getRelative(0, 0, 1),
+            feet.getRelative(0, 0, -1)
+        ).count { it.type.isSolid }
+
+        if (!roof.type.isSolid || !floor.type.isSolid || walls < 3) return false
+
+        return hostiles.none { it.hasLineOfSight(villager) }
     }
 
     private fun findFoodSource(villager: Villager): FoodSource? {
