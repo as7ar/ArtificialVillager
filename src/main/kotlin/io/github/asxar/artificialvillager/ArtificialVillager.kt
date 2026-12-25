@@ -1,14 +1,57 @@
-package io.github.asxar.artificialvilliager
+package io.github.asxar.artificialvillager
 
 import org.bukkit.plugin.java.JavaPlugin
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
-class ArtificialVilliager : JavaPlugin() {
+class ArtificialVillager : JavaPlugin() {
+    private val running = AtomicBoolean(false)
+    private val ioExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ArtificialVillager-IO").apply { isDaemon = true }
+    }
+
+    private lateinit var engineClient: EngineClient
+    private lateinit var observer: VillagerObserver
+    private lateinit var actionController: ActionController
 
     override fun onEnable() {
-        // Plugin startup logic
+        saveDefaultConfig()
+
+        engineClient = EngineClient(
+            plugin = this,
+            host = config.getString("engine.host", "127.0.0.1")!!,
+            port = config.getInt("engine.port", 47621),
+            connectTimeoutMs = config.getInt("engine.connect-timeout-ms", 1500),
+            requestTimeoutMs = config.getInt("engine.request-timeout-ms", 1000),
+            executor = ioExecutor
+        )
+        observer = VillagerObserver()
+        actionController = ActionController(this)
+
+        val interval = config.getLong("simulation.interval-ticks", 40L).coerceAtLeast(20L)
+        running.set(true)
+        server.scheduler.runTaskTimer(this, Runnable(::collectAndDecide), 40L, interval)
+
+        logger.info("Artificial Villager enabled. Rust engine: ${config.getString("engine.host")}:${config.getInt("engine.port")}")
+    }
+
+    private fun collectAndDecide() {
+        if (!running.get()) return
+
+        val batchSize = config.getInt("simulation.max-villagers-per-batch", 64).coerceIn(1, 256)
+        val observations = observer.collect(server.worlds, batchSize)
+        if (observations.isEmpty()) return
+
+        engineClient.decide(observations) { decisions ->
+            if (!running.get()) return@decide
+            decisions.forEach(actionController::apply)
+        }
     }
 
     override fun onDisable() {
-        // Plugin shutdown logic
+        running.set(false)
+        if (::engineClient.isInitialized) engineClient.close()
+        ioExecutor.shutdownNow()
+        logger.info("Artificial Villager disabled.")
     }
 }

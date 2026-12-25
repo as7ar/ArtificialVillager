@@ -1,0 +1,11 @@
+engine:
+  host: 127.0.0.1
+  port: 47621
+  connect-timeout-ms: 1500
+  request-timeout-ms: 1000
+
+simulation:
+  interval-ticks: 40
+  max-villagers-per-batch: 64
+  movement-speed: 0.8
+  movement-radius: 8.0

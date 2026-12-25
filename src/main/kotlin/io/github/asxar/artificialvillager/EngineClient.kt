@@ -1,0 +1,72 @@
+package io.github.asxar.artificialvillager
+
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import org.bukkit.plugin.java.JavaPlugin
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ExecutorService
+
+class EngineClient(
+    private val plugin: JavaPlugin,
+    private val host: String,
+    private val port: Int,
+    private val connectTimeoutMs: Int,
+    private val requestTimeoutMs: Int,
+    private val executor: ExecutorService
+) {
+    private val gson = Gson()
+
+    @Volatile
+    private var closed = false
+
+    fun decide(
+        observations: List<VillagerObservation>,
+        callback: (List<VillagerDecision>) -> Unit
+    ) {
+        if (closed) return
+
+        executor.execute {
+            val decisions = runCatching { request(observations) }
+                .onFailure { plugin.logger.warning("Rust AI engine request failed: ${it.message}") }
+                .getOrNull() ?: return@execute
+
+            plugin.server.scheduler.runTask(plugin, Runnable {
+                if (!closed && plugin.isEnabled) callback(decisions)
+            })
+        }
+    }
+
+    private fun request(observations: List<VillagerObservation>): List<VillagerDecision> {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            socket.soTimeout = requestTimeoutMs
+
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
+            val request = JsonObject().apply {
+                addProperty("type", "decide")
+                add("villagers", gson.toJsonTree(observations))
+            }
+
+            writer.write(gson.toJson(request))
+            writer.newLine()
+            writer.flush()
+
+            val response = reader.readLine() ?: error("Engine closed the connection without a response")
+            val root = gson.fromJson(response, JsonObject::class.java)
+            require(root.get("type")?.asString == "decisions") { "Unexpected engine response" }
+            return root.getAsJsonArray("decisions")
+                .map { gson.fromJson(it, VillagerDecision::class.java) }
+        }
+    }
+
+    fun close() {
+        closed = true
+    }
+}

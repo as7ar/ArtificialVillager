@@ -1,0 +1,58 @@
+use crate::model::{Decision, EngineRequest, EngineResponse, SharedPolicy};
+use anyhow::Result;
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+    sync::Mutex,
+    time::timeout,
+};
+use tracing::{info, warn};
+
+pub async fn run(address: &str, policy: Arc<Mutex<SharedPolicy>>) -> Result<()> {
+    let listener = TcpListener::bind(address).await?;
+    info!(%address, "AI engine listening");
+
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let policy = Arc::clone(&policy);
+        tokio::spawn(async move {
+            if let Err(error) = handle(stream, policy).await {
+                warn!(%peer, %error, "client connection failed");
+            }
+        });
+    }
+}
+
+async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<()> {
+    let (read_half, mut write_half) = stream.into_split();
+    let mut reader = BufReader::new(read_half);
+    let mut line = String::new();
+
+    loop {
+        line.clear();
+        let read = timeout(Duration::from_secs(5), reader.read_line(&mut line)).await??;
+        if read == 0 {
+            return Ok(());
+        }
+
+        let request: EngineRequest = serde_json::from_str(&line)?;
+        let response = match request.kind.as_str() {
+            "decide" => {
+                let mut policy = policy.lock().await;
+                let decisions: Vec<Decision> = request
+                    .villagers
+                    .iter()
+                    .map(|observation| policy.decide(observation))
+                    .collect();
+                EngineResponse::decisions(decisions)
+            }
+            other => EngineResponse::error(format!("unknown request type: {other}")),
+        };
+
+        let mut encoded = serde_json::to_vec(&response)?;
+        encoded.push(b'\n');
+        write_half.write_all(&encoded).await?;
+        write_half.flush().await?;
+    }
+}

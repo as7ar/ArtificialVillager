@@ -12,6 +12,7 @@ repositories {
 dependencies {
     compileOnly(libs.paper.api)
     implementation(libs.kotlin.stdlib)
+    implementation("com.google.code.gson:gson:2.13.2")
 }
 
 kotlin {
