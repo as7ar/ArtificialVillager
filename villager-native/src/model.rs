@@ -373,7 +373,11 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         observation.personality.curious.clamp(0.0, 1.0),
         observation.personality.generous.clamp(0.0, 1.0),
         observation.personality.greedy.clamp(0.0, 1.0),
-        if observation.food_source_available { 1.0 } else { 0.0 },
+        if observation.food_source_available {
+            1.0
+        } else {
+            0.0
+        },
         observation.food_source_dx.clamp(-16.0, 16.0) as f32 / 16.0,
         observation.food_source_dz.clamp(-16.0, 16.0) as f32 / 16.0,
     ]
