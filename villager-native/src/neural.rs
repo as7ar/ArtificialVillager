@@ -1,9 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use burn::{
-    backend::{Backend, Flex},
     module::Module,
     nn::{Linear, LinearConfig},
-    tensor::{Tensor, TensorData},
+    tensor::{Device, Tensor, TensorData},
 };
 use std::path::Path;
 
@@ -16,17 +15,15 @@ pub const ACTION_OBSERVE: usize = 0;
 pub const ACTION_SEEK_LIGHT: usize = 1;
 pub const ACTION_RETREAT: usize = 2;
 
-type InferenceBackend = Flex;
-
 #[derive(Module, Debug)]
-pub struct VillagerMlp<B: Backend> {
-    input: Linear<B>,
-    hidden: Linear<B>,
-    output: Linear<B>,
+pub struct VillagerMlp {
+    input: Linear,
+    hidden: Linear,
+    output: Linear,
 }
 
-impl<B: Backend> VillagerMlp<B> {
-    pub fn new(device: &B::Device) -> Self {
+impl VillagerMlp {
+    pub fn new(device: &Device) -> Self {
         Self {
             input: LinearConfig::new(INPUTS, HIDDEN).init(device),
             hidden: LinearConfig::new(HIDDEN, FEATURES).init(device),
@@ -34,7 +31,7 @@ impl<B: Backend> VillagerMlp<B> {
         }
     }
 
-    pub fn forward(&self, input: Tensor<B, 2>) -> Tensor<B, 2> {
+    pub fn forward(&self, input: Tensor<2>) -> Tensor<2> {
         let hidden = self.input.forward(input).tanh();
         let features = self.hidden.forward(hidden).tanh();
         self.output.forward(features)
@@ -42,8 +39,8 @@ impl<B: Backend> VillagerMlp<B> {
 }
 
 pub struct NeuralNetwork {
-    model: VillagerMlp<InferenceBackend>,
-    device: <InferenceBackend as Backend>::Device,
+    model: VillagerMlp,
+    device: Device,
 }
 
 impl NeuralNetwork {
@@ -54,7 +51,7 @@ impl NeuralNetwork {
                 .with_context(|| format!("failed to create model directory {}", parent.display()))?;
         }
 
-        let device = Default::default();
+        let device = Device::flex();
         let model = VillagerMlp::new(&device);
         let model = if path.exists() {
             model.try_load_file(path)
@@ -75,7 +72,7 @@ impl NeuralNetwork {
 
         let values = inputs.iter().flat_map(|input| input.iter().copied()).collect();
         let data = TensorData::new(values, [inputs.len(), INPUTS]);
-        let input = Tensor::<InferenceBackend, 2>::from_data(data, &self.device);
+        let input = Tensor::<2>::from_data(data, &self.device);
         let output = self.model.forward(input).into_data().try_into_vec::<f32>()?;
 
         ensure!(
