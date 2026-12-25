@@ -5,6 +5,7 @@
 | Responsibility | Runtime |
 | --- | --- |
 | Read entities, blocks, light, nearby mobs, and shelter candidates | Bukkit main thread |
+| Remove vanilla villager GoalSelector goals | Bukkit main thread |
 | Build observation batches | Bukkit main thread |
 | TCP request / response | Kotlin I/O executor |
 | Neural inference and agent state | Rust Tokio runtime |
@@ -24,11 +25,17 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 7. Valid movement is delegated to Paper's pathfinder.
 8. When a villager reaches its pending shelter and the plugin verifies that it is still safe, a positive reward event is sent to Rust.
 
+## Vanilla AI boundary
+
+The plugin removes the villager's registered MobGoals through Paper's Mob Goal API. This removes the vanilla GoalSelector goals while leaving the entity AI tick and Paper Pathfinder available for plugin-directed movement.
+
+This does not fully disable the villager Brain. Brain-driven activities such as schedules, profession behavior, sleeping, and breeding are not all exposed through the stable Bukkit API. Fully replacing those behaviors requires version-specific server internals and a compatible custom navigation implementation; setting the entity AI flag to false would also stop the current Pathfinder-based movement. The current setting is therefore explicitly limited to vanilla MobGoals.
+
+Existing loaded villagers are processed on plugin enable. Newly spawned villagers and villagers in newly loaded chunks are processed by event listeners.
+
 ## Shared model and individual identity
 
 All villagers use the same model parameters. UUID-keyed state is stored separately and can later hold needs, memories, relationships, reward history, and individual learning metadata. Personality must be represented as agent input/state rather than by silently creating a different shared model for every villager.
-
-## Learning roadmap
 
 The current network only performs inference. It is deliberately not described as trained or learning.
 

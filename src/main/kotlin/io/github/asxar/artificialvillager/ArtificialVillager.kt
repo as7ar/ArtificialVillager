@@ -1,5 +1,6 @@
 package io.github.asxar.artificialvillager
 
+import org.bukkit.entity.Villager
 import org.bukkit.plugin.java.JavaPlugin
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -13,6 +14,7 @@ class ArtificialVillager : JavaPlugin() {
     private lateinit var engineClient: EngineClient
     private lateinit var observer: VillagerObserver
     private lateinit var actionController: ActionController
+    private lateinit var villagerAiController: VillagerAiController
 
     override fun onEnable() {
         saveDefaultConfig()
@@ -27,6 +29,12 @@ class ArtificialVillager : JavaPlugin() {
         )
         observer = VillagerObserver()
         actionController = ActionController(this, engineClient::reward)
+        villagerAiController = VillagerAiController(this)
+        server.pluginManager.registerEvents(villagerAiController, this)
+
+        server.worlds
+            .flatMap { it.getEntitiesByClass(Villager::class.java) }
+            .forEach(villagerAiController::disableVanillaGoals)
 
         val interval = config.getLong("simulation.interval-ticks", 40L).coerceAtLeast(20L)
         running.set(true)

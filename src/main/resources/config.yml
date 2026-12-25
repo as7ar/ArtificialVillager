@@ -10,5 +10,8 @@ simulation:
   movement-speed: 0.8
   movement-radius: 8.0
 
+villagers:
+  disable-vanilla-goals: true
+
 logging:
   villager-details: true
