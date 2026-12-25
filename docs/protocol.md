@@ -1,26 +1,23 @@
-# Engine protocol v1
+# Neural inference protocol v1
 
-Transport: TCP, bound to localhost by default. Encoding: UTF-8 JSON Lines. One request line receives one response line. The initial plugin opens a short-lived connection per batch.
+Transport: TCP, bound to localhost by default. Encoding: UTF-8 JSON Lines. One request line receives one response line. The plugin opens a short-lived connection per observation batch.
 
 ## Decision request
 
-The plugin sends villager observations, including the nearest hostile direction and the best nearby shelter candidate when one is found.
+The plugin sends a bounded batch of villager observations. Each observation contains the current light and four directional light samples, nearby hostile count and direction, health, time of day, and the best shelter candidate. A shelter discovered from the villager's home memory is marked with `shelterIsHome`.
 
 ## Decision response
 
-A decision can include `shelterTarget` and `targetDistance`. When a hostile is nearby and a suitable shelter exists, Rust prefers that shelter over blindly moving away from the hostile.
+The Rust engine returns one neural-network action prediction per villager:
 
-## Reward request
+- `observe`
+- `seek_light`
+- `retreat`
 
-When a villager reaches its pending shelter target and the plugin verifies that the location is still sheltered, the plugin sends:
+The response includes the selected action probability as confidence. Direction and shelter targeting are resolved from the observation after the network selects the action. The Kotlin controller validates destinations before moving a villager.
 
-```json
-{
-  "type": "reward",
-  "id": "00000000-0000-0000-0000-000000000000",
-  "reward": 1.0,
-  "reason": "reached_safe_shelter"
-}
-```
+## Model file
 
-The engine responds with `{"type":"reward_recorded"}` and accumulates reward totals and event counts per villager UUID. Reward collection is telemetry for the next learning phase; it does not update neural-network weights yet.
+The engine loads its model from `AV_MODEL_PATH`, defaulting to `models/villager-v1.json` relative to the engine working directory. If no model exists, it writes a versioned bootstrap model. Invalid versions, dimensions, or non-finite weights cause startup to fail instead of silently replacing the model.
+
+The bootstrap weights are a conservative initial policy, not trained weights. Neural inference is implemented; reinforcement learning and reward collection are intentionally out of scope.

@@ -10,7 +10,6 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
-import java.util.UUID
 import java.util.concurrent.ExecutorService
 
 class EngineClient(
@@ -56,22 +55,6 @@ class EngineClient(
         }
     }
 
-    fun reward(id: UUID, value: Double, reason: String) {
-        if (closed) return
-        executor.execute {
-            runCatching {
-                request(JsonObject().apply {
-                    addProperty("type", "reward")
-                    addProperty("id", id.toString())
-                    addProperty("reward", value)
-                    addProperty("reason", reason)
-                })
-            }.onFailure {
-                plugin.logger.warning("Failed to send reward for villager $id: ${it.message}")
-            }
-        }
-    }
-
     private fun buildDecisionRequest(observations: List<VillagerObservation>) = JsonObject().apply {
         addProperty("type", "decide")
         add("villagers", gson.toJsonTree(observations))
@@ -91,12 +74,11 @@ class EngineClient(
 
             val response = reader.readLine() ?: error("Engine closed the connection without a response")
             val root = gson.fromJson(response, JsonObject::class.java)
-            return when (root.get("type")?.asString) {
-                "decisions" -> root.getAsJsonArray("decisions")
+            if (root.get("type") != null && root.get("type").asString == "decisions") {
+                return root.getAsJsonArray("decisions")
                     .map { gson.fromJson(it, VillagerDecision::class.java) }
-                "reward_recorded" -> emptyList()
-                else -> error("Unexpected engine response: ${root.get("error")?.asString ?: response}")
             }
+            error("Unexpected engine response: ${root.get("error")?.asString ?: response}")
         }
     }
 

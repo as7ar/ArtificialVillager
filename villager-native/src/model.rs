@@ -320,7 +320,7 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         observation.east_light as f32 / 15.0,
         observation.south_light as f32 / 15.0,
         observation.west_light as f32 / 15.0,
-        (observation.nearby_hostiles.min(8) as f32) / 8.0,
+        if observation.nearby_hostiles > 0 { 1.0 } else { 0.0 },
         observation.threat_dx.clamp(-1.0, 1.0) as f32,
         observation.threat_dz.clamp(-1.0, 1.0) as f32,
         if observation.is_night { 1.0 } else { 0.0 },

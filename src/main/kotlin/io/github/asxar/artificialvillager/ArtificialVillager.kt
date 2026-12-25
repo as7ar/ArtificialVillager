@@ -28,7 +28,7 @@ class ArtificialVillager : JavaPlugin() {
             executor = ioExecutor
         )
         observer = VillagerObserver()
-        actionController = ActionController(this, engineClient::reward)
+        actionController = ActionController(this)
         villagerAiController = VillagerAiController(this)
         server.pluginManager.registerEvents(villagerAiController, this)
 
@@ -51,7 +51,7 @@ class ArtificialVillager : JavaPlugin() {
         val observations = observer.collect(server.worlds, batchSize)
         if (observations.isEmpty()) return
 
-        logger.info("Collected ${observations.size} villager observations; sending them to the Rust AI engine.")
+        logger.info("Collected ${observations.size} villager observations; sending them to the Rust neural network.")
         engineClient.decide(observations) { decisions ->
             if (!running.get()) return@decide
             decisions.forEach(actionController::apply)

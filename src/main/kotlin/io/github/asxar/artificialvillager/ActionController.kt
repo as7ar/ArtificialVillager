@@ -8,10 +8,7 @@ import org.bukkit.plugin.java.JavaPlugin
 import java.util.UUID
 import kotlin.math.sqrt
 
-class ActionController(
-    private val plugin: JavaPlugin,
-    private val reward: (UUID, Double, String) -> Unit
-) {
+class ActionController(private val plugin: JavaPlugin) {
     private val pendingShelters = mutableMapOf<UUID, Location>()
 
     fun apply(decision: VillagerDecision) {
@@ -66,10 +63,7 @@ class ActionController(
             return
         }
 
-        if (decision.shelterTarget) {
-            pendingShelters[decision.id] = destination.clone()
-        }
-
+        if (decision.shelterTarget) pendingShelters[decision.id] = destination.clone()
         villager.pathfinder.moveTo(destination, speed)
         plugin.logger.info(
             "Moving villager ${decision.id} toward " +
@@ -84,8 +78,7 @@ class ActionController(
         if (!isSheltered(villager)) return
 
         pendingShelters.remove(villager.uniqueId)
-        reward(villager.uniqueId, 1.0, "reached_safe_shelter")
-        plugin.logger.info("Villager ${villager.uniqueId} reached a safe shelter. Reward: +1.0")
+        plugin.logger.info("Villager ${villager.uniqueId} reached a safe shelter.")
     }
 
     private fun isSheltered(villager: Villager): Boolean {

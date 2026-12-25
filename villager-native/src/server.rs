@@ -41,35 +41,16 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
         let request: EngineRequest = serde_json::from_str(&line)?;
         let response = match request.kind.as_str() {
             "decide" => {
-                let mut policy = policy.lock().await;
-                let decisions: Vec<Decision> = request
-                    .villagers
+                if request.villagers.len() > 256 {
+                    bail!("decision batch exceeds maximum size of 256 villagers");
+                }
+                let policy = policy.lock().await;
+                let decisions: Vec<Decision> = request.villagers
                     .iter()
                     .map(|observation| policy.decide(observation))
                     .collect();
-                info!(
-                    villagers = request.villagers.len(),
-                    decisions = decisions.len(),
-                    "processed villager decision batch"
-                );
+                info!(villagers = request.villagers.len(), decisions = decisions.len(), "processed inference batch");
                 EngineResponse::decisions(decisions)
-            }
-            "reward" => {
-                let id = request.id.as_deref().unwrap_or_default();
-                let reward = request.reward.unwrap_or_default();
-                if id.is_empty() || !reward.is_finite() {
-                    bail!("reward request requires a villager id and finite reward");
-                }
-                let (total, events) = policy.lock().await.record_reward(id, reward);
-                info!(
-                    villager = %id,
-                    reward,
-                    total_reward = total,
-                    reward_events = events,
-                    reason = request.reason.as_deref().unwrap_or("unspecified"),
-                    "recorded villager reward"
-                );
-                EngineResponse::reward_recorded()
             }
             other => EngineResponse::error(format!("unknown request type: {other}")),
         };
