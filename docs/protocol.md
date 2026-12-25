@@ -14,10 +14,10 @@ The Kotlin schema uses camelCase. Nullable needs are paired with availability fl
 
 The engine returns one proposal per villager: `observe`, `seek_light`, `retreat`, `eat`, `rest`, or `gather_food`.
 
-Hostile-mob retreat has highest priority. Hunger selects eating when food is carried, or gathering when a mature crop is nearby. The Kotlin controller validates movement destinations and harvests crops only when the villager reaches them.
+The neural network selects the action with the highest output probability. The policy resolver no longer selects actions from hunger or energy thresholds and does not force retreat merely because a hostile was observed. It only validates whether a proposed action is currently executable and derives its target direction from the observation. The Kotlin controller performs a second validation before interacting with the world.
 
 ## Model
 
 Burn evaluates a shared 38-64-32-6 multilayer perceptron on the CPU. The checkpoint uses Burnpack format and defaults to `models/villager-v4.bpk`.
 
-The model is initialized but untrained. Need thresholds and emergency overrides are deterministic rules, not learned behavior. There is still no reward endpoint, replay buffer, backpropagation, or online weight update.
+The model is still initialized but untrained. This change makes the neural network the actual action selector, but it does not magically create learned behavior: there is still no reward endpoint, replay buffer, backpropagation, or online weight update. Until training is implemented and a trained checkpoint is supplied, its decisions are not reliable learned behavior.

@@ -17,34 +17,34 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 
 1. The plugin collects a bounded batch of loaded villagers.
 2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count and direction, time of day, and the best nearby shelter candidate. A valid HOME memory location is checked first.
-3. The plugin sends the batch to the Rust engine over TCP with protocol version `2`; the engine rejects unsupported versions before inference.
-4. Rust normalizes each observation into a fixed 35-feature vector.
+3. The plugin sends the batch to the Rust engine over TCP with protocol version `3`; the engine rejects unsupported versions before inference.
+4. Rust normalizes each observation into a fixed 38-feature vector.
 5. Burn evaluates the entire batch with a shared multilayer perceptron.
-6. The model returns probabilities for observe, seek-light, and retreat.
-7. The policy resolver applies emergency safety constraints and translates the selected action into a direction or shelter target.
+6. The model returns probabilities for observe, seek-light, retreat, eat, rest, and gather-food.
+7. The policy resolver translates the network's selected action into a direction or shelter target. It rejects proposals that cannot currently be executed, but it does not replace the network's action choice with hunger/energy thresholds or an unconditional hostile-mob override.
 8. The plugin schedules the response on the server thread and validates each proposal.
 9. Valid movement is delegated to Paper's pathfinder.
 
 ## Neural network
 
-The inference model is a shared Burn 35-64-32-3 multilayer perceptron:
+The inference model is a shared Burn 38-64-32-6 multilayer perceptron:
 
 - Input: the original 15 environment features, six nullable needs with six availability flags, and eight persistent personality traits.
 - Hidden layers: 64 and 32 neurons, each using tanh activation.
-- Output layer: 3 logits, converted to probabilities with numerically stable softmax.
+- Output layer: 6 logits, converted to probabilities with numerically stable softmax.
 - Backend: Burn Flex, a portable pure-Rust CPU backend. The model implementation is backend-generic so a training backend can reuse the same architecture.
 - Model parameters are shared by all villagers. Each observation remains independent.
 - Inference is batched, with one tensor forward pass per decision batch.
 
-The model is stored as a Burnpack .bpk checkpoint. AV_MODEL_PATH selects its location; the default is models/villager-v2.bpk. If no checkpoint exists, the engine initializes and saves a new model. Existing checkpoints are loaded with shape validation by Burn.
+The model is stored as a Burnpack .bpk checkpoint. AV_MODEL_PATH selects its location; the default is models/villager-v4.bpk. If no checkpoint exists, the engine initializes and saves a new model. Existing checkpoints are loaded with shape validation by Burn.
 
-The current model is initialized but untrained. Its output is not yet a learned policy. The only hard-coded behavior is the emergency safety layer: detected hostiles force retreat, and unsafe or impossible movement proposals are rejected by the plugin. Normal action selection comes from the neural network.
+The current model is initialized but untrained. The neural network now selects among all six actions directly. The resolver only validates whether the selected action has the required context (for example, food must exist before eating, and a hostile must exist before retreating) and calculates a target direction. Kotlin independently rejects unsafe or impossible movement destinations.
 
 The current observation includes a safety urgency derived from actual hostile presence and light. Hunger, energy, social, wealth, and comfort remain unavailable and are represented as unknown, not fabricated values. Personality traits are initialized deterministically from the villager UUID, persisted in the entity data container, and reused across observations. These initial traits are stable parameters, not learned personality changes.
 
 ## Learning boundary
 
-This phase implements model architecture, initialization, inference, and checkpoint persistence only. It does not collect rewards, store training examples, run backpropagation, or update weights. Training will be added after the inference model and observation schema are stable.
+This phase implements model architecture, initialization, inference, and checkpoint persistence only. It still does not collect rewards, store training examples, run backpropagation, or update weights. The model therefore controls action selection, but it has not learned a useful policy yet.
 
 ## Vanilla AI boundary
 

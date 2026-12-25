@@ -168,126 +168,44 @@ impl SharedPolicy {
             .max_by(|left, right| left.1.total_cmp(&right.1))
             .unwrap_or((ACTION_OBSERVE, 1.0));
 
-        let (action, dx, dz, reason, shelter_target, target_distance, home_target) = if observation
-            .nearby_hostiles
-            > 0
-        {
-            let shelter_available = observation.shelter_score >= MINIMUM_SHELTER_SCORE
-                && observation.shelter_distance > 1.5;
-            if shelter_available {
-                let length = (observation.shelter_dx.powi(2) + observation.shelter_dz.powi(2))
-                    .sqrt()
-                    .max(0.001);
-                (
-                    "retreat",
-                    observation.shelter_dx / length,
-                    observation.shelter_dz / length,
-                    format!(
-                        "safety override: hostile detected; retreating to shelter (score {:.1})",
-                        observation.shelter_score
-                    ),
-                    true,
-                    observation.shelter_distance,
-                    observation.shelter_is_home,
-                )
-            } else {
-                let (dx, dz) = away_from_threat(observation);
-                (
-                    "retreat",
-                    dx,
-                    dz,
-                    "safety override: hostile detected; no safe shelter found".to_string(),
-                    false,
-                    0.0,
-                    false,
-                )
-            }
-        } else if observation.food_available && observation.needs.hunger.unwrap_or(0.0) >= 0.72 {
-            (
-                "eat",
-                0.0,
-                0.0,
-                "need override: hunger is high and food is available".to_string(),
-                false,
-                0.0,
-                false,
-            )
-        } else if observation.needs.hunger.unwrap_or(0.0) >= 0.72
-            && !observation.food_available
-            && observation.food_source_available
-        {
-            let length = (observation.food_source_dx.powi(2) + observation.food_source_dz.powi(2))
-                .sqrt()
-                .max(0.001);
-            (
-                "gather_food",
-                observation.food_source_dx / length,
-                observation.food_source_dz / length,
-                "need override: hunger is high; moving to mature crops".to_string(),
-                false,
-                observation.food_source_distance,
-                false,
-            )
-        } else if observation.needs.energy.unwrap_or(0.0) >= 0.82 {
-            (
-                "rest",
-                0.0,
-                0.0,
-                "need override: energy is low; resting".to_string(),
-                false,
-                0.0,
-                false,
-            )
-        } else if selected_action == ACTION_SEEK_LIGHT
-            && observation.current_light <= DARK_LIGHT_THRESHOLD
-        {
-            let (dx, dz, target_light) = brightest_direction(observation);
-            if target_light >= observation.current_light.saturating_add(MINIMUM_LIGHT_GAIN) {
-                (
-                    "seek_light",
-                    dx,
-                    dz,
-                    format!(
-                        "neural policy selected seek_light ({} -> {})",
-                        observation.current_light, target_light
-                    ),
-                    false,
-                    0.0,
-                    false,
-                )
-            } else {
-                (
-                    "observe",
-                    0.0,
-                    0.0,
-                    "neural policy selected seek_light, but no safe brighter direction is available"
-                        .to_string(),
-                    false,
-                    0.0,
-                    false,
-                )
-            }
-        } else if selected_action == ACTION_RETREAT {
-            (
-                "observe",
-                0.0,
-                0.0,
-                "neural policy selected retreat, but no immediate threat was detected".to_string(),
-                false,
-                0.0,
-                false,
-            )
-        } else {
-            (
-                "observe",
-                0.0,
-                0.0,
-                "neural policy selected observe".to_string(),
-                false,
-                0.0,
-                false,
-            )
-        };
+        let (action, dx, dz, reason, shelter_target, target_distance, home_target) =
+            match selected_action {
+                ACTION_SEEK_LIGHT => {
+                    let (dx, dz, target_light) = brightest_direction(observation);
+                    if observation.current_light <= DARK_LIGHT_THRESHOLD
+                        && target_light >= observation.current_light.saturating_add(MINIMUM_LIGHT_GAIN)
+                    {
+                        ("seek_light", dx, dz, format!("neural policy selected seek_light ({} -> {})", observation.current_light, target_light), false, 0.0, false)
+                    } else {
+                        ("observe", 0.0, 0.0, "neural seek_light proposal rejected: no useful brighter direction".to_string(), false, 0.0, false)
+                    }
+                }
+                ACTION_RETREAT => {
+                    if observation.nearby_hostiles == 0 {
+                        ("observe", 0.0, 0.0, "neural retreat proposal rejected: no immediate threat".to_string(), false, 0.0, false)
+                    } else if observation.shelter_score >= MINIMUM_SHELTER_SCORE && observation.shelter_distance > 1.5 {
+                        let length = (observation.shelter_dx.powi(2) + observation.shelter_dz.powi(2)).sqrt().max(0.001);
+                        ("retreat", observation.shelter_dx / length, observation.shelter_dz / length, "neural policy selected retreat toward the safest known shelter".to_string(), true, observation.shelter_distance, observation.shelter_is_home)
+                    } else {
+                        let (dx, dz) = away_from_threat(observation);
+                        ("retreat", dx, dz, "neural policy selected retreat away from an immediate threat".to_string(), false, 0.0, false)
+                    }
+                }
+                ACTION_EAT if observation.food_available =>
+                    ("eat", 0.0, 0.0, "neural policy selected eat".to_string(), false, 0.0, false),
+                ACTION_REST =>
+                    ("rest", 0.0, 0.0, "neural policy selected rest".to_string(), false, 0.0, false),
+                ACTION_GATHER_FOOD if observation.food_source_available => {
+                    let length = (observation.food_source_dx.powi(2) + observation.food_source_dz.powi(2)).sqrt().max(0.001);
+                    ("gather_food", observation.food_source_dx / length, observation.food_source_dz / length, "neural policy selected gather_food".to_string(), false, observation.food_source_distance, false)
+                }
+                ACTION_EAT =>
+                    ("observe", 0.0, 0.0, "neural eat proposal rejected: no food available".to_string(), false, 0.0, false),
+                ACTION_GATHER_FOOD =>
+                    ("observe", 0.0, 0.0, "neural gather_food proposal rejected: no mature crop available".to_string(), false, 0.0, false),
+                _ =>
+                    ("observe", 0.0, 0.0, "neural policy selected observe".to_string(), false, 0.0, false),
+            };
 
         Decision {
             id: observation.id.clone(),
@@ -465,13 +383,13 @@ mod tests {
     }
 
     #[test]
-    fn nearby_hostile_always_triggers_the_safety_retreat() {
+    fn hostile_retreat_requires_the_network_to_select_retreat() {
         let policy = policy("hostile");
         let mut sample = observation();
         sample.nearby_hostiles = 1;
         sample.threat_dx = -1.0;
 
-        let decision = policy.decide_batch(&[sample]).unwrap().remove(0);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
 
         assert_eq!(decision.action, "retreat");
         assert_eq!((decision.dx, decision.dz), (-1.0, 0.0));
@@ -488,7 +406,7 @@ mod tests {
         sample.shelter_score = 14.0;
         sample.shelter_is_home = true;
 
-        let decision = policy.decide_batch(&[sample]).unwrap().remove(0);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
 
         assert!(decision.shelter_target);
         assert!(decision.home_target);
@@ -502,7 +420,7 @@ mod tests {
         let mut sample = observation();
         sample.food_available = true;
         sample.needs.hunger = Some(0.9);
-        assert_eq!(policy.decide_batch(&[sample]).unwrap()[0].action, "eat");
+        assert_eq!(policy.resolve(&sample, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).action, "eat");
     }
 
     #[test]
@@ -513,7 +431,7 @@ mod tests {
         sample.food_source_available = true;
         sample.food_source_dx = 3.0;
         sample.food_source_distance = 3.0;
-        let decision = policy.decide_batch(&[sample]).unwrap().remove(0);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
         assert_eq!(decision.action, "gather_food");
         assert!(decision.food_target);
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
@@ -524,7 +442,7 @@ mod tests {
         let policy = policy("rest");
         let mut sample = observation();
         sample.needs.energy = Some(0.9);
-        assert_eq!(policy.decide_batch(&[sample]).unwrap()[0].action, "rest");
+        assert_eq!(policy.resolve(&sample, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0]).action, "rest");
     }
 
     #[test]
