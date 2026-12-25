@@ -194,9 +194,25 @@ impl SharedPolicy {
                 )
             }
         } else if observation.food_available && observation.needs.hunger.unwrap_or(0.0) >= 0.72 {
-            ("eat", 0.0, 0.0, "need override: hunger is high and food is available".to_string(), false, 0.0, false)
+            (
+                "eat",
+                0.0,
+                0.0,
+                "need override: hunger is high and food is available".to_string(),
+                false,
+                0.0,
+                false,
+            )
         } else if observation.needs.energy.unwrap_or(0.0) >= 0.82 {
-            ("rest", 0.0, 0.0, "need override: energy is low; resting".to_string(), false, 0.0, false)
+            (
+                "rest",
+                0.0,
+                0.0,
+                "need override: energy is low; resting".to_string(),
+                false,
+                0.0,
+                false,
+            )
         } else if selected_action == ACTION_SEEK_LIGHT
             && observation.current_light <= DARK_LIGHT_THRESHOLD
         {

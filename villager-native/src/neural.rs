@@ -93,7 +93,10 @@ impl NeuralNetwork {
         );
 
         let (chunks, remainder) = output.as_chunks::<ACTIONS>();
-        ensure!(remainder.is_empty(), "Burn returned an incomplete action row");
+        ensure!(
+            remainder.is_empty(),
+            "Burn returned an incomplete action row"
+        );
         chunks.iter().map(|chunk| softmax(chunk)).collect()
     }
 }
