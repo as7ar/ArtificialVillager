@@ -13,6 +13,7 @@ class ArtificialVillager : JavaPlugin() {
 
     private lateinit var engineClient: EngineClient
     private lateinit var observer: VillagerObserver
+    private lateinit var needsManager: VillagerNeedsManager
     private lateinit var actionController: ActionController
     private lateinit var debugOverlay: VillagerDebugOverlay
     private lateinit var villagerAiController: VillagerAiController
@@ -28,8 +29,9 @@ class ArtificialVillager : JavaPlugin() {
             requestTimeoutMs = config.getInt("engine.request-timeout-ms", 1000),
             executor = ioExecutor
         )
-        observer = VillagerObserver(this)
-        actionController = ActionController(this)
+        needsManager = VillagerNeedsManager(this)
+        observer = VillagerObserver(this, needsManager)
+        actionController = ActionController(this, needsManager)
         debugOverlay = VillagerDebugOverlay(this)
         debugOverlay.start()
         villagerAiController = VillagerAiController(this)

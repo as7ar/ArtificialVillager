@@ -39,6 +39,8 @@ pub struct Observation {
     #[serde(default)]
     pub shelter_is_home: bool,
     #[serde(default)]
+    pub food_available: bool,
+    #[serde(default)]
     pub needs: Needs,
     #[serde(default)]
     pub personality: Personality,
@@ -191,6 +193,10 @@ impl SharedPolicy {
                     false,
                 )
             }
+        } else if observation.food_available && observation.needs.hunger.unwrap_or(0.0) >= 0.72 {
+            ("eat", 0.0, 0.0, "need override: hunger is high and food is available".to_string(), false, 0.0, false)
+        } else if observation.needs.energy.unwrap_or(0.0) >= 0.82 {
+            ("rest", 0.0, 0.0, "need override: energy is low; resting".to_string(), false, 0.0, false)
         } else if selected_action == ACTION_SEEK_LIGHT
             && observation.current_light <= DARK_LIGHT_THRESHOLD
         {
@@ -380,6 +386,7 @@ mod tests {
             shelter_distance: 0.0,
             shelter_score: 0.0,
             shelter_is_home: false,
+            food_available: false,
             needs: Needs::default(),
             personality: Personality::default(),
         }
@@ -434,6 +441,23 @@ mod tests {
         assert!(decision.home_target);
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
         assert_eq!(decision.target_distance, 6.0);
+    }
+
+    #[test]
+    fn high_hunger_with_food_selects_eat() {
+        let policy = policy("eat");
+        let mut sample = observation();
+        sample.food_available = true;
+        sample.needs.hunger = Some(0.9);
+        assert_eq!(policy.decide_batch(&[sample]).unwrap()[0].action, "eat");
+    }
+
+    #[test]
+    fn low_energy_selects_rest() {
+        let policy = policy("rest");
+        let mut sample = observation();
+        sample.needs.energy = Some(0.9);
+        assert_eq!(policy.decide_batch(&[sample]).unwrap()[0].action, "rest");
     }
 
     #[test]

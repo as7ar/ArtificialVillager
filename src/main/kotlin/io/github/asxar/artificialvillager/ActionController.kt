@@ -8,7 +8,7 @@ import org.bukkit.plugin.java.JavaPlugin
 import java.util.UUID
 import kotlin.math.sqrt
 
-class ActionController(private val plugin: JavaPlugin) {
+class ActionController(private val plugin: JavaPlugin, private val needsManager: VillagerNeedsManager) {
     private val pendingShelters = mutableMapOf<UUID, Location>()
 
     fun apply(decision: VillagerDecision) {
@@ -34,7 +34,18 @@ class ActionController(private val plugin: JavaPlugin) {
             )
         }
 
-        if (decision.action !in setOf("seek_light", "retreat", "explore")) return
+        when (decision.action) {
+            "eat" -> {
+                if (!needsManager.eat(villager)) plugin.logger.fine("Villager ${decision.id} has no food to eat.")
+                return
+            }
+            "rest" -> {
+                needsManager.startResting(villager)
+                return
+            }
+            "retreat", "seek_light", "explore" -> needsManager.stopResting(villager)
+            else -> return
+        }
         if (decision.confidence < 0.2) {
             plugin.logger.fine("Ignored low-confidence decision for villager ${decision.id}: ${decision.confidence}")
             return

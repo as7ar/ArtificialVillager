@@ -11,7 +11,7 @@ import org.bukkit.entity.memory.MemoryKey
 import org.bukkit.entity.Villager
 import kotlin.math.sqrt
 
-class VillagerObserver(private val plugin: JavaPlugin) {
+class VillagerObserver(private val plugin: JavaPlugin, private val needsManager: VillagerNeedsManager) {
     private val personalityKeys = listOf(
         "brave", "cowardly", "social", "introverted",
         "industrious", "curious", "generous", "greedy"
@@ -37,6 +37,13 @@ class VillagerObserver(private val plugin: JavaPlugin) {
                     location.toVector().subtract(it.location.toVector()).setY(0.0).normalize()
                 }
                 val shelter = findShelter(villager)
+                val safety = maxOf(
+                    if (hostiles.isNotEmpty()) 1.0f else 0.0f,
+                    ((4 - world.getBlockAt(x, y, z).lightLevel).coerceAtLeast(0) / 4.0).toFloat()
+                ).coerceIn(0f, 1f)
+                val nearbyVillagers = world.getNearbyEntities(location, 8.0, 4.0, 8.0)
+                    .count { it is Villager && it.uniqueId != villager.uniqueId }
+                val needs = needsManager.update(villager, nearbyVillagers, safety)
 
                 VillagerObservation(
                     id = villager.uniqueId,
@@ -59,12 +66,8 @@ class VillagerObserver(private val plugin: JavaPlugin) {
                     shelterDistance = shelter?.distance ?: 0.0,
                     shelterScore = shelter?.score ?: 0.0,
                     shelterIsHome = shelter?.isHome ?: false,
-                    needs = VillagerNeeds(
-                        safety = maxOf(
-                            if (hostiles.isNotEmpty()) 1.0f else 0.0f,
-                            ((4 - world.getBlockAt(x, y, z).lightLevel).coerceAtLeast(0) / 4.0).toFloat()
-                        ).coerceIn(0.0f, 1.0f)
-                    ),
+                    foodAvailable = needsManager.hasFood(villager),
+                    needs = needs,
                     personality = loadPersonality(villager)
                 )
             }

@@ -9,11 +9,13 @@ use std::path::Path;
 pub const INPUTS: usize = 35;
 pub const HIDDEN: usize = 64;
 pub const FEATURES: usize = 32;
-pub const ACTIONS: usize = 3;
+pub const ACTIONS: usize = 5;
 
 pub const ACTION_OBSERVE: usize = 0;
 pub const ACTION_SEEK_LIGHT: usize = 1;
 pub const ACTION_RETREAT: usize = 2;
+pub const ACTION_EAT: usize = 3;
+pub const ACTION_REST: usize = 4;
 
 #[derive(Module, Debug)]
 pub struct VillagerMlp {
@@ -90,7 +92,9 @@ impl NeuralNetwork {
             "Burn returned an unexpected output tensor shape"
         );
 
-        output.chunks_exact(ACTIONS).map(softmax).collect()
+        let (chunks, remainder) = output.as_chunks::<ACTIONS>();
+        ensure!(remainder.is_empty(), "Burn returned an incomplete action row");
+        chunks.iter().map(|chunk| softmax(chunk)).collect()
     }
 }
 
