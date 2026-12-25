@@ -169,7 +169,10 @@ impl SharedPolicy {
                 decision
             })
             .collect();
-        self.rollout.record(observations, &inputs, &decisions);
+        let updates = self.rollout.record(observations, &inputs, &decisions);
+        for (state, action, reward) in updates {
+            self.network.learn(&state, action, reward);
+        }
         Ok(decisions)
     }
 

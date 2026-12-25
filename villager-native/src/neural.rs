@@ -4,7 +4,9 @@ use burn::{
     nn::{Linear, LinearConfig},
     tensor::{Device, Tensor, TensorData},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 pub const INPUTS: usize = 38;
 pub const HIDDEN: usize = 64;
@@ -55,6 +57,8 @@ pub struct Prediction {
 pub struct NeuralNetwork {
     model: VillagerMlp,
     device: Device,
+    policy: AdaptivePolicy,
+    policy_path: PathBuf,
 }
 
 impl NeuralNetwork {
@@ -79,7 +83,34 @@ impl NeuralNetwork {
             VillagerMlp::new(&device).try_load_file(path)?
         };
 
-        Ok(Self { model, device })
+        let policy_path = path.with_extension("policy.json");
+        let policy = if policy_path.exists() {
+            let bytes = std::fs::read(&policy_path)?;
+            let policy: AdaptivePolicy = serde_json::from_slice(&bytes)?;
+            ensure!(policy.valid(), "invalid adaptive policy");
+            policy
+        } else {
+            AdaptivePolicy::default()
+        };
+        Ok(Self { model, device, policy, policy_path })
+    }
+
+    pub fn learn(&mut self, state: &[f32; INPUTS], action: usize, reward: f32) {
+        let Ok(predictions) = self.predict_batch(&[*state]) else { return; };
+        if !self.policy.update(state, action, reward, &predictions[0].probabilities) {
+            return;
+        }
+        if let Err(error) = self.save_policy() {
+            warn!(%error, "failed to save adaptive policy");
+        }
+    }
+
+    fn save_policy(&self) -> Result<()> {
+        let bytes = serde_json::to_vec(&self.policy)?;
+        let temp = self.policy_path.with_extension("policy.tmp");
+        std::fs::write(&temp, bytes)?;
+        std::fs::rename(temp, &self.policy_path)?;
+        Ok(())
     }
 
     pub fn predict_batch(&self, inputs: &[[f32; INPUTS]]) -> Result<Vec<Prediction>> {
@@ -114,13 +145,67 @@ impl NeuralNetwork {
         chunks
             .iter()
             .zip(values)
-            .map(|(chunk, value)| {
+            .enumerate()
+            .map(|(index, (chunk, value))| {
                 Ok(Prediction {
-                    probabilities: softmax(chunk)?,
+                    probabilities: self.policy.probabilities(chunk, &inputs[index])?,
                     value,
                 })
             })
             .collect()
+    }
+}
+
+// Trainable residual policy head over the shared Burn model's logits.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AdaptivePolicy {
+    weights: Vec<Vec<f32>>,
+    bias: Vec<f32>,
+    updates: u64,
+}
+
+impl Default for AdaptivePolicy {
+    fn default() -> Self {
+        Self {
+            weights: vec![vec![0.0; INPUTS]; ACTIONS],
+            bias: vec![0.0; ACTIONS],
+            updates: 0,
+        }
+    }
+}
+
+impl AdaptivePolicy {
+    fn valid(&self) -> bool {
+        self.weights.len() == ACTIONS
+            && self.bias.len() == ACTIONS
+            && self.weights.iter().all(|row| row.len() == INPUTS && row.iter().all(|v| v.is_finite()))
+            && self.bias.iter().all(|v| v.is_finite())
+    }
+
+    fn probabilities(&self, logits: &[f32], state: &[f32; INPUTS]) -> Result<[f32; ACTIONS]> {
+        ensure!(logits.len() == ACTIONS, "invalid action logit count");
+        let mut adjusted = [0.0; ACTIONS];
+        for (i, value) in adjusted.iter_mut().enumerate() {
+            *value = logits[i] + self.bias[i]
+                + self.weights[i].iter().zip(state).map(|(w, x)| w * x).sum::<f32>();
+        }
+        softmax(&adjusted)
+    }
+
+    fn update(&mut self, state: &[f32; INPUTS], action: usize, reward: f32, probabilities: &[f32; ACTIONS]) -> bool {
+        if action >= ACTIONS || !reward.is_finite() || !state.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let rate = 0.001 * reward.clamp(-5.0, 5.0);
+        for (i, probability) in probabilities.iter().enumerate() {
+            let gradient = (if i == action { 1.0 } else { 0.0 }) - probability;
+            self.bias[i] += rate * gradient;
+            for (weight, input) in self.weights[i].iter_mut().zip(state) {
+                *weight += rate * gradient * input;
+            }
+        }
+        self.updates += 1;
+        self.updates % 32 == 0
     }
 }
 

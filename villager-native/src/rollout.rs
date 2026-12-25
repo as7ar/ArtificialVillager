@@ -57,19 +57,22 @@ impl RolloutBuffer {
         observations: &[Observation],
         inputs: &[[f32; INPUTS]],
         decisions: &[Decision],
-    ) {
+    ) -> Vec<([f32; INPUTS], usize, f32)> {
         let now = Instant::now();
         self.pending.retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
         let mut lines = Vec::new();
+        let mut updates = Vec::new();
         for ((obs, state), decision) in observations.iter().zip(inputs).zip(decisions) {
             if let Some(previous) = self.pending.remove(&obs.id) {
+                let reward = reward(&previous, obs);
+                updates.push((previous.state, previous.action, reward));
                 let transition = Transition {
                     id: &obs.id,
                     state: &previous.state,
                     action: previous.action,
                     log_probability: previous.log_probability,
                     value: previous.value,
-                    reward: reward(&previous, obs),
+                    reward,
                     next_state: state,
                 };
                 if let Ok(mut line) = serde_json::to_vec(&transition) {
@@ -91,7 +94,7 @@ impl RolloutBuffer {
             });
         }
         if lines.is_empty() {
-            return;
+            return updates;
         }
         let result = (|| -> std::io::Result<()> {
             if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -106,6 +109,7 @@ impl RolloutBuffer {
         if let Err(error) = result {
             warn!(%error, path = %self.path.display(), "failed to save rollout");
         }
+        updates
     }
 }
 
