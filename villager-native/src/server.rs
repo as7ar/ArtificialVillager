@@ -45,11 +45,16 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                     bail!("decision batch exceeds maximum size of 256 villagers");
                 }
                 let policy = policy.lock().await;
-                let decisions: Vec<Decision> = request.villagers
+                let decisions: Vec<Decision> = request
+                    .villagers
                     .iter()
                     .map(|observation| policy.decide(observation))
                     .collect();
-                info!(villagers = request.villagers.len(), decisions = decisions.len(), "processed inference batch");
+                info!(
+                    villagers = request.villagers.len(),
+                    decisions = decisions.len(),
+                    "processed inference batch"
+                );
                 EngineResponse::decisions(decisions)
             }
             other => EngineResponse::error(format!("unknown request type: {other}")),

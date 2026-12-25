@@ -1,6 +1,9 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub const INPUTS: usize = 15;
 pub const HIDDEN: usize = 16;
@@ -21,8 +24,10 @@ impl NeuralNetwork {
         let path = path.as_ref();
         if path.exists() {
             let model: Self = serde_json::from_slice(
-                &fs::read(path).with_context(|| format!("failed to read model {}", path.display()))?
-            ).with_context(|| format!("failed to parse model {}", path.display()))?;
+                &fs::read(path)
+                    .with_context(|| format!("failed to read model {}", path.display()))?,
+            )
+            .with_context(|| format!("failed to parse model {}", path.display()))?;
             model.validate()?;
             return Ok(model);
         }
@@ -36,8 +41,9 @@ impl NeuralNetwork {
         self.validate()?;
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create model directory {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| {
+                format!("failed to create model directory {}", parent.display())
+            })?;
         }
 
         let temporary = temporary_path(path);
@@ -56,7 +62,9 @@ impl NeuralNetwork {
             let sum = self.input_hidden[offset..offset + INPUTS]
                 .iter()
                 .zip(input)
-                .fold(self.hidden_bias[neuron], |sum, (weight, input)| sum + weight * input);
+                .fold(self.hidden_bias[neuron], |sum, (weight, input)| {
+                    sum + weight * input
+                });
             *value = sum.tanh();
         }
 
@@ -66,7 +74,9 @@ impl NeuralNetwork {
             *value = self.hidden_output[offset..offset + HIDDEN]
                 .iter()
                 .zip(hidden)
-                .fold(self.output_bias[action], |sum, (weight, hidden)| sum + weight * hidden);
+                .fold(self.output_bias[action], |sum, (weight, hidden)| {
+                    sum + weight * hidden
+                });
         }
 
         let maximum = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -135,7 +145,9 @@ impl NeuralNetwork {
         {
             bail!("neural model dimensions do not match schema v{MODEL_VERSION}");
         }
-        if self.input_hidden.iter()
+        if self
+            .input_hidden
+            .iter()
             .chain(&self.hidden_bias)
             .chain(&self.hidden_output)
             .chain(&self.output_bias)
@@ -162,7 +174,11 @@ mod tests {
         let model = NeuralNetwork::bootstrap();
         let probabilities = model.predict(&[0.0; INPUTS]);
         assert!((probabilities.iter().sum::<f32>() - 1.0).abs() < 1e-5);
-        assert!(probabilities.iter().all(|value| value.is_finite() && *value >= 0.0));
+        assert!(
+            probabilities
+                .iter()
+                .all(|value| value.is_finite() && *value >= 0.0)
+        );
     }
 
     #[test]
