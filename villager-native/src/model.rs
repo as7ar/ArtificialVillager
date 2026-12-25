@@ -1,7 +1,7 @@
+use crate::rollout::RolloutBuffer;
 use crate::neural::{ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use crate::rollout::RolloutBuffer;
 
 pub const PROTOCOL_VERSION: u32 = 4;
 
@@ -144,7 +144,10 @@ pub struct SharedPolicy {
 
 impl SharedPolicy {
     pub fn new(network: NeuralNetwork) -> Self {
-        Self { network, rollout: RolloutBuffer::new() }
+        Self {
+            network,
+            rollout: RolloutBuffer::new(),
+        }
     }
 
     pub fn decide_batch(&mut self, observations: &[Observation]) -> Result<Vec<Decision>> {
