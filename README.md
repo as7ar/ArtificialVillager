@@ -5,7 +5,7 @@ Autonomous Minecraft villagers powered by a native Rust decision engine.
 The Paper plugin and Rust engine are separate processes:
 
 - **Kotlin / Paper:** observes the world and villagers, validates decisions, and performs game actions.
-- **Rust:** owns neural policy inference and per-villager agent state.
+- **Rust:** owns the shared Burn neural network and performs batched inference.
 - **TCP + JSON Lines:** transfers bounded observation batches without blocking the Minecraft server thread.
 
 ## Current implementation
@@ -13,14 +13,14 @@ The Paper plugin and Rust engine are separate processes:
 This repository is at the Phase 1 foundation stage.
 
 - Paper plugin collects villager observations in bounded batches.
-- Observations include local block light, four directional light samples, hostile count and direction, health, and day/night state.
+- Observations include local block light, four directional light samples, hostile count and direction, health, day/night state, and a candidate shelter.
 - A Tokio TCP service receives observations and returns action proposals.
-- A shared multilayer perceptron evaluates observations.
-- Per-villager state is retained independently by UUID.
-- Nearby hostile mobs and very low light trigger safety overrides.
+- Burn evaluates observations with a shared 15-64-32-3 multilayer perceptron.
+- The model is persisted as a Burnpack checkpoint and loaded on engine startup.
+- Nearby hostile mobs trigger an emergency retreat override.
 - Bukkit world access and movement remain on the main thread.
 
-The current MLP is an inference baseline with deterministic initial weights. **It does not learn yet.** Reward collection, replay storage, model persistence, and Burn-based training are planned follow-up work. No claim of reinforcement learning is made at this stage.
+The model is initialized but untrained. This phase implements the neural architecture and inference path only. Training data collection, reward design, backpropagation, and weight updates are the next phase; none are active yet.
 
 ## Requirements
 
@@ -44,9 +44,11 @@ cd villager-native
 cargo run --release
 ```
 
-Copy the shaded JAR from `build/libs/` into the Paper server's `plugins` directory. Start the Rust engine before enabling the plugin.
+Copy the shaded JAR from build/libs/ into the Paper server's plugins directory. Start the Rust engine before enabling the plugin.
 
-By default, the engine listens on `127.0.0.1:47621`. Configure the connection in `plugins/ArtificialVillager/config.yml`.
+By default, the engine listens on 127.0.0.1:47621. Configure the connection in plugins/ArtificialVillager/config.yml.
+
+The model checkpoint defaults to villager-native/models/villager-v1.bpk. Override it with the AV_MODEL_PATH environment variable.
 
 ## Architecture
 
@@ -58,12 +60,12 @@ Paper server (Kotlin)
                │ JSON Lines over TCP
                ▼
 Rust engine (Tokio)
-  ├─ Shared neural policy
-  ├─ Per-villager state
+  ├─ Shared Burn MLP (15-64-32-3)
+  ├─ Batched inference
   └─ Safety-aware action proposals
 ```
 
-See [architecture](docs/architecture.md) and [protocol](docs/protocol.md).
+See architecture and protocol documentation in docs/.
 
 ## Safety boundaries
 

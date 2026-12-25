@@ -8,7 +8,7 @@
 | Remove vanilla villager GoalSelector goals | Bukkit main thread |
 | Build observation batches | Bukkit main thread |
 | TCP request / response | Kotlin I/O executor |
-| Neural inference and model state | Rust Tokio runtime |
+| Burn neural inference | Rust Tokio runtime |
 | Validate and execute movement | Bukkit main thread |
 
 The Rust process must never call Bukkit APIs or receive mutable access to the Minecraft world.
@@ -16,27 +16,35 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 ## Decision cycle
 
 1. The plugin collects a bounded batch of loaded villagers.
-2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count, time of day, and the best nearby shelter candidate. A valid `MemoryKey.HOME` location is checked first.
-3. The plugin sends the batch asynchronously to the Rust engine.
+2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count and direction, time of day, and the best nearby shelter candidate. A valid HOME memory location is checked first.
+3. The plugin sends the batch to the Rust engine over TCP.
 4. Rust normalizes each observation into a fixed 15-feature vector.
-5. A shared multilayer perceptron evaluates each observation and returns probabilities for observe, seek-light, and retreat.
-6. The selected action is translated into a direction or shelter target using the same observation.
-7. The plugin schedules the response on the server thread and validates each proposal.
-8. Valid movement is delegated to Paper's pathfinder.
+5. Burn evaluates the entire batch with a shared multilayer perceptron.
+6. The model returns probabilities for observe, seek-light, and retreat.
+7. The policy resolver applies emergency safety constraints and translates the selected action into a direction or shelter target.
+8. The plugin schedules the response on the server thread and validates each proposal.
+9. Valid movement is delegated to Paper's pathfinder.
 
 ## Neural network
 
-The initial model is a shared 15-16-3 multilayer perceptron:
+The inference model is a shared Burn 15-64-32-3 multilayer perceptron:
 
-- Input: normalized light samples, hostile count and direction, time of day, health, shelter direction/distance/score, and whether the shelter is the villager's home.
-- Hidden layer: 16 neurons with tanh activation.
-- Output layer: 3 action logits converted to probabilities with softmax.
-- Model parameters are shared by all villagers. Individual identity and observations remain separate.
-- The initial bootstrap weights encode a conservative starting policy. They are not trained weights and the engine does not update them at runtime.
+- Input: normalized current and directional light, hostile presence and direction, time of day, health, shelter direction and distance, shelter score, and whether the shelter is the villager's home.
+- Hidden layers: 64 and 32 neurons, each using tanh activation.
+- Output layer: 3 logits, converted to probabilities with numerically stable softmax.
+- Backend: Burn Flex, a portable pure-Rust CPU backend. The model implementation is backend-generic so a training backend can reuse the same architecture.
+- Model parameters are shared by all villagers. Each observation remains independent.
+- Inference is batched, with one tensor forward pass per decision batch.
 
-The model is stored as versioned JSON. `AV_MODEL_PATH` selects its location; the default is `models/villager-v1.json`. Loading validates schema version, tensor dimensions, and finite values. Saving uses a temporary file followed by an atomic rename.
+The model is stored as a Burnpack .bpk checkpoint. AV_MODEL_PATH selects its location; the default is models/villager-v1.bpk. If no checkpoint exists, the engine initializes and saves a new model. Existing checkpoints are loaded with shape validation by Burn.
 
-Needs, personality, memory embeddings, social context, and inventory are not yet part of the observation vector because their data collection and state systems have not been implemented. They should be added through a versioned input schema rather than silently changing feature positions.
+The current model is initialized but untrained. Its output is not yet a learned policy. The only hard-coded behavior is the emergency safety layer: detected hostiles force retreat, and unsafe or impossible movement proposals are rejected by the plugin. Normal action selection comes from the neural network.
+
+Needs, personality, long-term memory, social context, and inventory are not yet part of the observation vector because their collection and state systems have not been implemented. They will be added as a versioned observation schema before the training dataset is defined.
+
+## Learning boundary
+
+This phase implements model architecture, initialization, inference, and checkpoint persistence only. It does not collect rewards, store training examples, run backpropagation, or update weights. Training will be added after the inference model and observation schema are stable.
 
 ## Vanilla AI boundary
 
@@ -49,12 +57,10 @@ Existing loaded villagers are processed on plugin enable. Newly spawned villager
 ## Safety model
 
 - Brightness is a risk signal, not an absolute truth.
-- The network selects an action; the observation resolver supplies movement direction and the best known shelter.
-- When a suitable home is found through the villager's `HOME` memory, retreat prefers it over generic shelters and straight-line escape.
+- The neural network proposes an action; the safety resolver supplies movement direction and the best known shelter.
+- When a suitable home is found through the villager's HOME memory, retreat prefers it over generic shelters and straight-line escape.
 - Generic shelter candidates are searched around the villager's current elevation instead of assuming the highest block is a safe indoor position.
 - A shelter candidate needs a solid floor and roof, at least two solid surrounding sides, sufficient light, and no nearby hostile mob.
 - Candidate destinations are checked for passability and light.
 - Unknown or malformed actions are ignored.
 - All Bukkit API access stays on the main thread.
-
-Reinforcement learning, reward collection, and online weight updates are intentionally not part of this phase.

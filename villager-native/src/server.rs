@@ -1,4 +1,4 @@
-use crate::model::{Decision, EngineRequest, EngineResponse, SharedPolicy};
+use crate::model::{EngineRequest, EngineResponse, SharedPolicy};
 use anyhow::{Result, bail};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -45,15 +45,11 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                     bail!("decision batch exceeds maximum size of 256 villagers");
                 }
                 let policy = policy.lock().await;
-                let decisions: Vec<Decision> = request
-                    .villagers
-                    .iter()
-                    .map(|observation| policy.decide(observation))
-                    .collect();
+                let decisions = policy.decide_batch(&request.villagers)?;
                 info!(
                     villagers = request.villagers.len(),
                     decisions = decisions.len(),
-                    "processed inference batch"
+                    "processed Burn inference batch"
                 );
                 EngineResponse::decisions(decisions)
             }

@@ -4,20 +4,28 @@ Transport: TCP, bound to localhost by default. Encoding: UTF-8 JSON Lines. One r
 
 ## Decision request
 
-The plugin sends a bounded batch of villager observations. Each observation contains the current light and four directional light samples, nearby hostile count and direction, health, time of day, and the best shelter candidate. A shelter discovered from the villager's home memory is marked with `shelterIsHome`.
+The plugin sends a bounded batch of at most 256 villager observations. Each observation contains:
+
+- Villager ID and world position
+- Health and day/night state
+- Current light and four directional light samples
+- Nearby hostile count and normalized direction
+- Best shelter direction, distance, score, and whether it is the villager's home
+
+The Kotlin observation schema is serialized in camelCase. Shelter fields default to zero/false when omitted.
 
 ## Decision response
 
-The Rust engine returns one neural-network action prediction per villager:
+The Rust engine returns one action proposal per villager:
 
-- `observe`
-- `seek_light`
-- `retreat`
+- observe
+- seek_light
+- retreat
 
-The response includes the selected action probability as confidence. Direction and shelter targeting are resolved from the observation after the network selects the action. The Kotlin controller validates destinations before moving a villager.
+Each response includes the selected action probability as confidence. The policy resolver applies the emergency hostile-mob retreat override and translates the selected action into a direction or shelter target. The Kotlin controller validates destinations before moving a villager.
 
-## Model file
+## Model
 
-The engine loads its model from `AV_MODEL_PATH`, defaulting to `models/villager-v1.json` relative to the engine working directory. If no model exists, it writes a versioned bootstrap model. Invalid versions, dimensions, or non-finite weights cause startup to fail instead of silently replacing the model.
+The engine uses a Burn 15-64-32-3 multilayer perceptron and batches observations into one forward pass. Burn Flex runs the model on the CPU. The checkpoint is stored in Burnpack format at AV_MODEL_PATH, defaulting to models/villager-v1.bpk.
 
-The bootstrap weights are a conservative initial policy, not trained weights. Neural inference is implemented; reinforcement learning and reward collection are intentionally out of scope.
+A missing checkpoint is initialized and saved on startup. The model is currently untrained: there is no reward endpoint, replay buffer, backpropagation, or online weight update in this phase.
