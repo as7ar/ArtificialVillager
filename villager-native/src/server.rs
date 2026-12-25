@@ -47,18 +47,18 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
         } else {
             match request.kind.as_str() {
                 "decide" => {
-                if request.villagers.len() > 256 {
-                    bail!("decision batch exceeds maximum size of 256 villagers");
+                    if request.villagers.len() > 256 {
+                        bail!("decision batch exceeds maximum size of 256 villagers");
+                    }
+                    let policy = policy.lock().await;
+                    let decisions = policy.decide_batch(&request.villagers)?;
+                    info!(
+                        villagers = request.villagers.len(),
+                        decisions = decisions.len(),
+                        "processed Burn inference batch"
+                    );
+                    EngineResponse::decisions(decisions)
                 }
-                let policy = policy.lock().await;
-                let decisions = policy.decide_batch(&request.villagers)?;
-                info!(
-                    villagers = request.villagers.len(),
-                    decisions = decisions.len(),
-                    "processed Burn inference batch"
-                );
-                EngineResponse::decisions(decisions)
-            }
                 other => EngineResponse::error(format!("unknown request type: {other}")),
             }
         };
