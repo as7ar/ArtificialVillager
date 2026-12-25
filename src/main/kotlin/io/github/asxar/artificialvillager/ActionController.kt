@@ -10,11 +10,23 @@ class ActionController(private val plugin: JavaPlugin) {
     fun apply(decision: VillagerDecision) {
         check(Bukkit.isPrimaryThread()) { "Villager actions must run on the server thread" }
 
-        if (decision.action !in setOf("seek_light", "retreat", "explore")) return
-
         val villager = Bukkit.getEntity(decision.id) as? Villager ?: return
         if (!villager.isValid || villager.isDead) return
-        if (decision.confidence < 0.2) return
+
+        val location = villager.location
+        if (plugin.config.getBoolean("logging.villager-details", true)) {
+            plugin.logger.info(
+                "Villager ${decision.id} at ${villager.world.name} " +
+                    "(${"%.1f".format(location.x)}, ${"%.1f".format(location.y)}, ${"%.1f".format(location.z)}): " +
+                    "action=${decision.action}, confidence=${"%.3f".format(decision.confidence)}, reason=${decision.reason}"
+            )
+        }
+
+        if (decision.action !in setOf("seek_light", "retreat", "explore")) return
+        if (decision.confidence < 0.2) {
+            plugin.logger.fine("Ignored low-confidence decision for villager ${decision.id}: ${decision.confidence}")
+            return
+        }
 
         val radius = plugin.config.getDouble("simulation.movement-radius", 8.0).coerceIn(2.0, 16.0)
         val speed = plugin.config.getDouble("simulation.movement-speed", 0.8).coerceIn(0.1, 1.5)
@@ -25,9 +37,16 @@ class ActionController(private val plugin: JavaPlugin) {
 
         val destination = villager.location.clone().add(dx / length * radius, 0.0, dz / length * radius)
         destination.y = villager.world.getHighestBlockYAt(destination) + 1.0
-        if (!isSafeDestination(villager, destination)) return
+        if (!isSafeDestination(villager, destination)) {
+            plugin.logger.fine("Rejected unsafe destination for villager ${decision.id}: ${destination.blockX}, ${destination.blockY}, ${destination.blockZ}")
+            return
+        }
 
         villager.pathfinder.moveTo(destination, speed)
+        plugin.logger.info(
+            "Moving villager ${decision.id} toward " +
+                "${destination.world?.name} (${destination.blockX}, ${destination.blockY}, ${destination.blockZ})"
+        )
     }
 
     private fun isSafeDestination(villager: Villager, destination: Location): Boolean {

@@ -25,16 +25,29 @@ class EngineClient(
     @Volatile
     private var closed = false
 
+    @Volatile
+    private var engineAvailable = false
+
     fun decide(
         observations: List<VillagerObservation>,
         callback: (List<VillagerDecision>) -> Unit
     ) {
-        if (closed) return
+        if (closed || observations.isEmpty()) return
 
         executor.execute {
             val decisions = runCatching { request(observations) }
-                .onFailure { plugin.logger.warning("Rust AI engine request failed: ${it.message}") }
+                .onFailure {
+                    val state = if (engineAvailable) "connection lost" else "unavailable"
+                    plugin.logger.warning("Rust AI engine is $state at $host:$port: ${it.message}. Retrying on the next cycle.")
+                    engineAvailable = false
+                }
                 .getOrNull() ?: return@execute
+
+            if (!engineAvailable) {
+                plugin.logger.info("Connected to Rust AI engine at $host:$port")
+            }
+            engineAvailable = true
+            plugin.logger.info("Rust AI engine processed ${observations.size} villagers and returned ${decisions.size} decisions.")
 
             plugin.server.scheduler.runTask(plugin, Runnable {
                 if (!closed && plugin.isEnabled) callback(decisions)
@@ -60,7 +73,7 @@ class EngineClient(
 
             val response = reader.readLine() ?: error("Engine closed the connection without a response")
             val root = gson.fromJson(response, JsonObject::class.java)
-            require(root.get("type")?.asString == "decisions") { "Unexpected engine response" }
+            require(root.get("type")?.asString == "decisions") { "Unexpected engine response: ${root.get("error")?.asString ?: response}" }
             return root.getAsJsonArray("decisions")
                 .map { gson.fromJson(it, VillagerDecision::class.java) }
         }

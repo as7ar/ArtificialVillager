@@ -17,9 +17,11 @@ pub async fn run(address: &str, policy: Arc<Mutex<SharedPolicy>>) -> Result<()> 
         let (stream, peer) = listener.accept().await?;
         let policy = Arc::clone(&policy);
         tokio::spawn(async move {
+            info!(%peer, "plugin connected to AI engine");
             if let Err(error) = handle(stream, policy).await {
                 warn!(%peer, %error, "client connection failed");
             }
+            info!(%peer, "plugin disconnected from AI engine");
         });
     }
 }
@@ -45,6 +47,11 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                     .iter()
                     .map(|observation| policy.decide(observation))
                     .collect();
+                info!(
+                    villagers = request.villagers.len(),
+                    decisions = decisions.len(),
+                    "processed villager decision batch"
+                );
                 EngineResponse::decisions(decisions)
             }
             other => EngineResponse::error(format!("unknown request type: {other}")),

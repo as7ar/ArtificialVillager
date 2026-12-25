@@ -32,7 +32,8 @@ class ArtificialVillager : JavaPlugin() {
         running.set(true)
         server.scheduler.runTaskTimer(this, Runnable(::collectAndDecide), 40L, interval)
 
-        logger.info("Artificial Villager enabled. Rust engine: ${config.getString("engine.host")}:${config.getInt("engine.port")}")
+        logger.info("Artificial Villager enabled. Rust engine target: ${config.getString("engine.host")}:${config.getInt("engine.port")}")
+        logger.info("Waiting for the first successful Rust engine response to confirm the connection.")
     }
 
     private fun collectAndDecide() {
@@ -42,6 +43,7 @@ class ArtificialVillager : JavaPlugin() {
         val observations = observer.collect(server.worlds, batchSize)
         if (observations.isEmpty()) return
 
+        logger.info("Collected ${observations.size} villager observations; sending them to the Rust AI engine.")
         engineClient.decide(observations) { decisions ->
             if (!running.get()) return@decide
             decisions.forEach(actionController::apply)

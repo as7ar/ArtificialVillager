@@ -9,3 +9,6 @@ simulation:
   max-villagers-per-batch: 64
   movement-speed: 0.8
   movement-radius: 8.0
+
+logging:
+  villager-details: true

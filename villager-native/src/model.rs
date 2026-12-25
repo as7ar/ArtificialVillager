@@ -4,6 +4,8 @@ use std::collections::HashMap;
 const INPUTS: usize = 10;
 const HIDDEN: usize = 12;
 const ACTIONS: usize = 4;
+const DARK_LIGHT_THRESHOLD: u8 = 3;
+const MINIMUM_LIGHT_GAIN: u8 = 2;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,7 +160,6 @@ impl Mlp {
 #[derive(Default)]
 struct VillagerState {
     decisions: u64,
-    last_action: Option<usize>,
 }
 
 pub struct SharedPolicy {
@@ -182,70 +183,34 @@ impl SharedPolicy {
 
     pub fn decide(&mut self, observation: &Observation) -> Decision {
         let probabilities = self.network.forward(&encode(observation));
-        let state = self.villagers.entry(observation.id.clone()).or_default();
-        let mut adjusted = probabilities;
-
-        if let Some(previous) = state.last_action {
-            adjusted[previous] *= 0.95;
-            let total: f32 = adjusted.iter().sum();
-            for value in &mut adjusted {
-                *value /= total.max(f32::EPSILON);
-            }
-        }
-
-        let action_index = adjusted
+        let confidence = probabilities
             .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(index, _)| index)
-            .unwrap_or(0);
-        let decision_number = state.decisions;
-        state.last_action = Some(action_index);
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max) as f64;
+        let state = self.villagers.entry(observation.id.clone()).or_default();
         state.decisions += 1;
 
         let (action, dx, dz, reason) = if observation.nearby_hostiles > 0 {
             let (dx, dz) = away_from_threat(observation);
             ("retreat", dx, dz, "hostile detected nearby".to_string())
-        } else if observation.current_light <= 3 {
-            let (dx, dz) = brightest_direction(observation);
-            ("seek_light", dx, dz, "current area is too dark".to_string())
-        } else {
-            match action_index {
-                0 => (
-                    "observe",
-                    0.0,
-                    0.0,
-                    "policy selected observation".to_string(),
-                ),
-                1 => {
-                    let (dx, dz) = brightest_direction(observation);
-                    (
-                        "seek_light",
-                        dx,
-                        dz,
-                        "policy selected brighter area".to_string(),
-                    )
-                }
-                2 => {
-                    let (dx, dz) = brightest_direction(observation);
-                    (
-                        "retreat",
-                        dx,
-                        dz,
-                        "policy selected cautious movement".to_string(),
-                    )
-                }
-                _ => {
-                    let (dx, dz) = explore_direction(observation, decision_number);
-                    ("explore", dx, dz, "policy selected exploration".to_string())
-                }
+        } else if observation.current_light <= DARK_LIGHT_THRESHOLD {
+            let (dx, dz, target_light) = brightest_direction(observation);
+            if target_light >= observation.current_light.saturating_add(MINIMUM_LIGHT_GAIN) {
+                ("seek_light", dx, dz, format!(
+                    "moving toward brighter area (light {} -> {})",
+                    observation.current_light, target_light
+                ))
+            } else {
+                ("observe", 0.0, 0.0, "dark area detected, but no meaningfully brighter adjacent direction".to_string())
             }
+        } else {
+            ("observe", 0.0, 0.0, "area is sufficiently lit and no hostile is nearby".to_string())
         };
 
         Decision {
             id: observation.id.clone(),
             action: action.into(),
-            confidence: adjusted[action_index] as f64,
+            confidence,
             dx,
             dz,
             reason,
@@ -268,7 +233,7 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
     ]
 }
 
-fn brightest_direction(observation: &Observation) -> (f64, f64) {
+fn brightest_direction(observation: &Observation) -> (f64, f64, u8) {
     let options = [
         (0.0, -1.0, observation.north_light),
         (1.0, 0.0, observation.east_light),
@@ -278,8 +243,8 @@ fn brightest_direction(observation: &Observation) -> (f64, f64) {
     options
         .into_iter()
         .max_by_key(|entry| entry.2)
-        .map(|(x, z, _)| (x, z))
-        .unwrap_or((0.0, -1.0))
+        .map(|(x, z, light)| (x, z, light))
+        .unwrap_or((0.0, 0.0, observation.current_light))
 }
 
 fn away_from_threat(observation: &Observation) -> (f64, f64) {
@@ -290,21 +255,9 @@ fn away_from_threat(observation: &Observation) -> (f64, f64) {
     if length > 0.001 {
         (dx / length, dz / length)
     } else {
-        brightest_direction(observation)
+        let (dx, dz, _) = brightest_direction(observation);
+        (dx, dz)
     }
-}
-
-fn explore_direction(observation: &Observation, decision_number: u64) -> (f64, f64) {
-    let directions = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)];
-    let index =
-        (stable_hash(&observation.id) as usize + decision_number as usize) % directions.len();
-    directions[index]
-}
-
-fn stable_hash(value: &str) -> u64 {
-    value.bytes().fold(0xcbf29ce484222325, |hash, byte| {
-        (hash ^ byte as u64).wrapping_mul(0x100000001b3)
-    })
 }
 
 #[cfg(test)]
@@ -332,16 +285,34 @@ mod tests {
     }
 
     #[test]
-    fn brightest_direction_selects_the_highest_light_sample() {
-        assert_eq!(brightest_direction(&observation()), (1.0, 0.0));
-    }
-
-    #[test]
-    fn dark_observation_is_forced_toward_light() {
+    fn darkest_villager_moves_toward_a_meaningfully_brighter_direction() {
         let mut policy = SharedPolicy::new();
         let decision = policy.decide(&observation());
         assert_eq!(decision.action, "seek_light");
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
+    }
+
+    #[test]
+    fn sufficiently_lit_villager_does_not_randomly_leave_its_area() {
+        let mut policy = SharedPolicy::new();
+        let mut sample = observation();
+        sample.current_light = 12;
+        let decision = policy.decide(&sample);
+        assert_eq!(decision.action, "observe");
+        assert_eq!((decision.dx, decision.dz), (0.0, 0.0));
+    }
+
+    #[test]
+    fn dark_villager_stays_put_when_no_direction_is_brighter_enough() {
+        let mut policy = SharedPolicy::new();
+        let mut sample = observation();
+        sample.north_light = 2;
+        sample.east_light = 3;
+        sample.south_light = 1;
+        sample.west_light = 2;
+        let decision = policy.decide(&sample);
+        assert_eq!(decision.action, "observe");
+        assert_eq!((decision.dx, decision.dz), (0.0, 0.0));
     }
 
     #[test]
