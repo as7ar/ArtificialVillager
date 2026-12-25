@@ -50,7 +50,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
             "retreat", "seek_light", "explore" -> needsManager.stopResting(villager)
             else -> return
         }
-        if (decision.confidence < 0.2) {
+        if (decision.action !in setOf("retreat", "eat", "rest", "gather_food") && decision.confidence < 0.2) {
             plugin.logger.fine("Ignored low-confidence decision for villager ${decision.id}: ${decision.confidence}")
             return
         }
@@ -68,7 +68,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
             radius
         }
         val destination = villager.location.clone().add(dx / length * travelDistance, 0.0, dz / length * travelDistance)
-        destination.y = if (decision.homeTarget) {
+        destination.y = if (decision.homeTarget || decision.foodTarget) {
             location.y
         } else {
             villager.world.getHighestBlockYAt(destination) + 1.0
