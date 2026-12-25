@@ -1,5 +1,5 @@
 use crate::model::{Decision, EngineRequest, EngineResponse, SharedPolicy};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -53,6 +53,23 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                     "processed villager decision batch"
                 );
                 EngineResponse::decisions(decisions)
+            }
+            "reward" => {
+                let id = request.id.as_deref().unwrap_or_default();
+                let reward = request.reward.unwrap_or_default();
+                if id.is_empty() || !reward.is_finite() {
+                    bail!("reward request requires a villager id and finite reward");
+                }
+                let (total, events) = policy.lock().await.record_reward(id, reward);
+                info!(
+                    villager = %id,
+                    reward,
+                    total_reward = total,
+                    reward_events = events,
+                    reason = request.reason.as_deref().unwrap_or("unspecified"),
+                    "recorded villager reward"
+                );
+                EngineResponse::reward_recorded()
             }
             other => EngineResponse::error(format!("unknown request type: {other}")),
         };

@@ -6,6 +6,7 @@ const HIDDEN: usize = 12;
 const ACTIONS: usize = 4;
 const DARK_LIGHT_THRESHOLD: u8 = 3;
 const MINIMUM_LIGHT_GAIN: u8 = 2;
+const MINIMUM_SHELTER_SCORE: f64 = 8.0;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,9 +26,18 @@ pub struct Observation {
     pub threat_dx: f64,
     pub threat_dz: f64,
     pub is_night: bool,
+    #[serde(default)]
+    pub shelter_dx: f64,
+    #[serde(default)]
+    pub shelter_dz: f64,
+    #[serde(default)]
+    pub shelter_distance: f64,
+    #[serde(default)]
+    pub shelter_score: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Decision {
     pub id: String,
     pub action: String,
@@ -35,6 +45,8 @@ pub struct Decision {
     pub dx: f64,
     pub dz: f64,
     pub reason: String,
+    pub shelter_target: bool,
+    pub target_distance: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +55,12 @@ pub struct EngineRequest {
     pub kind: String,
     #[serde(default)]
     pub villagers: Vec<Observation>,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub reward: Option<f64>,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,6 +78,14 @@ impl EngineResponse {
         Self {
             kind: "decisions",
             decisions: Some(decisions),
+            error: None,
+        }
+    }
+
+    pub fn reward_recorded() -> Self {
+        Self {
+            kind: "reward_recorded",
+            decisions: None,
             error: None,
         }
     }
@@ -160,6 +186,8 @@ impl Mlp {
 #[derive(Default)]
 struct VillagerState {
     decisions: u64,
+    total_reward: f64,
+    reward_events: u64,
 }
 
 pub struct SharedPolicy {
@@ -190,22 +218,71 @@ impl SharedPolicy {
         let state = self.villagers.entry(observation.id.clone()).or_default();
         state.decisions += 1;
 
-        let (action, dx, dz, reason) = if observation.nearby_hostiles > 0 {
-            let (dx, dz) = away_from_threat(observation);
-            ("retreat", dx, dz, "hostile detected nearby".to_string())
-        } else if observation.current_light <= DARK_LIGHT_THRESHOLD {
-            let (dx, dz, target_light) = brightest_direction(observation);
-            if target_light >= observation.current_light.saturating_add(MINIMUM_LIGHT_GAIN) {
-                ("seek_light", dx, dz, format!(
-                    "moving toward brighter area (light {} -> {})",
-                    observation.current_light, target_light
-                ))
+        let (action, dx, dz, reason, shelter_target, target_distance) =
+            if observation.nearby_hostiles > 0 {
+                let shelter_available = observation.shelter_score >= MINIMUM_SHELTER_SCORE
+                    && observation.shelter_distance > 1.5;
+                if shelter_available {
+                    let length = (observation.shelter_dx.powi(2)
+                        + observation.shelter_dz.powi(2))
+                    .sqrt()
+                    .max(0.001);
+                    (
+                        "retreat",
+                        observation.shelter_dx / length,
+                        observation.shelter_dz / length,
+                        format!(
+                            "hostile detected; retreating to shelter (score {:.1})",
+                            observation.shelter_score
+                        ),
+                        true,
+                        observation.shelter_distance,
+                    )
+                } else {
+                    let (dx, dz) = away_from_threat(observation);
+                    (
+                        "retreat",
+                        dx,
+                        dz,
+                        "hostile detected; no safe shelter found".to_string(),
+                        false,
+                        0.0,
+                    )
+                }
+            } else if observation.current_light <= DARK_LIGHT_THRESHOLD {
+                let (dx, dz, target_light) = brightest_direction(observation);
+                if target_light >= observation.current_light.saturating_add(MINIMUM_LIGHT_GAIN) {
+                    (
+                        "seek_light",
+                        dx,
+                        dz,
+                        format!(
+                            "moving toward brighter area (light {} -> {})",
+                            observation.current_light, target_light
+                        ),
+                        false,
+                        0.0,
+                    )
+                } else {
+                    (
+                        "observe",
+                        0.0,
+                        0.0,
+                        "dark area detected, but no meaningfully brighter adjacent direction".to_string(),
+                        false,
+                        0.0,
+                    )
+                }
             } else {
-                ("observe", 0.0, 0.0, "dark area detected, but no meaningfully brighter adjacent direction".to_string())
-            }
-        } else {
-            ("observe", 0.0, 0.0, "area is sufficiently lit and no hostile is nearby".to_string())
-        };
+                (
+                    "observe",
+                    0.0,
+                    0.0,
+                    "area is sufficiently lit and no hostile is nearby".to_string(),
+                    false,
+                    0.0,
+                )
+            };
 
         Decision {
             id: observation.id.clone(),
@@ -214,7 +291,16 @@ impl SharedPolicy {
             dx,
             dz,
             reason,
+            shelter_target,
+            target_distance,
         }
+    }
+
+    pub fn record_reward(&mut self, id: &str, reward: f64) -> (f64, u64) {
+        let state = self.villagers.entry(id.to_string()).or_default();
+        state.total_reward += reward;
+        state.reward_events += 1;
+        (state.total_reward, state.reward_events)
     }
 }
 
@@ -281,6 +367,10 @@ mod tests {
             threat_dx: 0.0,
             threat_dz: 0.0,
             is_night: true,
+            shelter_dx: 0.0,
+            shelter_dz: 0.0,
+            shelter_distance: 0.0,
+            shelter_score: 0.0,
         }
     }
 
@@ -326,5 +416,31 @@ mod tests {
         let decision = policy.decide(&sample);
         assert_eq!(decision.action, "retreat");
         assert_eq!((decision.dx, decision.dz), (-1.0, 0.0));
+        assert!(!decision.shelter_target);
+    }
+
+    #[test]
+    fn nearby_hostile_prefers_a_safe_shelter_over_running_straight_away() {
+        let mut policy = SharedPolicy::new();
+        let mut sample = observation();
+        sample.nearby_hostiles = 1;
+        sample.threat_dx = -1.0;
+        sample.shelter_dx = 6.0;
+        sample.shelter_dz = 0.0;
+        sample.shelter_distance = 6.0;
+        sample.shelter_score = 14.0;
+
+        let decision = policy.decide(&sample);
+        assert!(decision.shelter_target);
+        assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
+        assert_eq!(decision.target_distance, 6.0);
+    }
+
+    #[test]
+    fn reward_events_are_accumulated_per_villager() {
+        let mut policy = SharedPolicy::new();
+        assert_eq!(policy.record_reward("villager-a", 1.0), (1.0, 1));
+        assert_eq!(policy.record_reward("villager-a", 0.5), (1.5, 2));
+        assert_eq!(policy.record_reward("villager-b", 1.0), (1.0, 1));
     }
 }
