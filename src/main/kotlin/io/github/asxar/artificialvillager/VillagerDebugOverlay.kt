@@ -129,12 +129,12 @@ class VillagerDebugOverlay(
         } else {
             ""
         },
-        Placeholder.unparsed("name", villager.customName ?: villager.profession.name
+        Placeholder.unparsed("name", villager.customName ?: villager.name
             .lowercase(Locale.ROOT)
             .replace('_', ' ')
             .replaceFirstChar { it.uppercase() }),
         Placeholder.unparsed("uuid", observation.id.toString().take(8)),
-        Placeholder.unparsed("profession", villager.profession.name),
+        Placeholder.unparsed("profession", villager.name),
         Placeholder.unparsed("action", decision.action),
         Placeholder.unparsed("confidence", percent(decision.confidence.toFloat())),
         Placeholder.unparsed("light", observation.currentLight.toString()),
