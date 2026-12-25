@@ -23,6 +23,7 @@ pub struct VillagerMlp {
     input: Linear,
     hidden: Linear,
     output: Linear,
+    value: Linear,
 }
 
 impl VillagerMlp {
@@ -31,14 +32,21 @@ impl VillagerMlp {
             input: LinearConfig::new(INPUTS, HIDDEN).init(device),
             hidden: LinearConfig::new(HIDDEN, FEATURES).init(device),
             output: LinearConfig::new(FEATURES, ACTIONS).init(device),
+            value: LinearConfig::new(FEATURES, 1).init(device),
         }
     }
 
-    pub fn forward(&self, input: Tensor<2>) -> Tensor<2> {
+    pub fn forward(&self, input: Tensor<2>) -> (Tensor<2>, Tensor<2>) {
         let hidden = self.input.forward(input).tanh();
         let features = self.hidden.forward(hidden).tanh();
-        self.output.forward(features)
+        (self.output.forward(features.clone()), self.value.forward(features))
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prediction {
+    pub probabilities: [f32; ACTIONS],
+    pub value: f32,
 }
 
 pub struct NeuralNetwork {
@@ -71,7 +79,7 @@ impl NeuralNetwork {
         Ok(Self { model, device })
     }
 
-    pub fn predict_batch(&self, inputs: &[[f32; INPUTS]]) -> Result<Vec<[f32; ACTIONS]>> {
+    pub fn predict_batch(&self, inputs: &[[f32; INPUTS]]) -> Result<Vec<Prediction>> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
@@ -82,10 +90,10 @@ impl NeuralNetwork {
             .collect();
         let data = TensorData::new(values, [inputs.len(), INPUTS]);
         let input = Tensor::<2>::from_data(data, &self.device);
-        let output = self
-            .model
-            .forward(input)
-            .into_data()
+        let (logits, values) = self.model.forward(input);
+        let values = values.into_data().try_into_vec::<f32>()?;
+        ensure!(values.len() == inputs.len() && values.iter().all(|v| v.is_finite()), "invalid value estimates");
+        let output = logits.into_data()
             .try_into_vec::<f32>()?;
 
         ensure!(
@@ -98,7 +106,9 @@ impl NeuralNetwork {
             remainder.is_empty(),
             "Burn returned an incomplete action row"
         );
-        chunks.iter().map(|chunk| softmax(chunk)).collect()
+        chunks.iter().zip(values).map(|(chunk, value)| {
+            Ok(Prediction { probabilities: softmax(chunk)?, value })
+        }).collect()
     }
 }
 
@@ -149,7 +159,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(predictions.len(), 2);
-        for probabilities in predictions {
+        for prediction in predictions {
+            let probabilities = prediction.probabilities;
+            assert!(prediction.value.is_finite());
             assert!((probabilities.iter().sum::<f32>() - 1.0).abs() < 1e-5);
             assert!(
                 probabilities

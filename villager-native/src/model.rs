@@ -4,7 +4,7 @@ use crate::neural::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 const DARK_LIGHT_THRESHOLD: u8 = 3;
 const MINIMUM_LIGHT_GAIN: u8 = 2;
@@ -84,6 +84,9 @@ pub struct Decision {
     pub id: String,
     pub action: String,
     pub confidence: f64,
+    pub action_index: usize,
+    pub log_probability: f32,
+    pub value_estimate: f32,
     pub dx: f64,
     pub dz: f64,
     pub reason: String,
@@ -156,17 +159,17 @@ impl SharedPolicy {
         Ok(observations
             .iter()
             .zip(predictions)
-            .map(|(observation, probabilities)| self.resolve(observation, probabilities))
+            .map(|(observation, prediction)| {
+                let selected = sample_action(&prediction.probabilities, rand::random::<f32>());
+                let mut decision = self.resolve(observation, prediction.probabilities, selected);
+                decision.value_estimate = prediction.value;
+                decision
+            })
             .collect())
     }
 
-    fn resolve(&self, observation: &Observation, probabilities: [f32; ACTIONS]) -> Decision {
-        let (selected_action, confidence) = probabilities
-            .iter()
-            .copied()
-            .enumerate()
-            .max_by(|left, right| left.1.total_cmp(&right.1))
-            .unwrap_or((ACTION_OBSERVE, 1.0));
+    fn resolve(&self, observation: &Observation, probabilities: [f32; ACTIONS], selected_action: usize) -> Decision {
+        let confidence = probabilities[selected_action];
 
         let (action, dx, dz, reason, shelter_target, target_distance, home_target) =
             match selected_action {
@@ -309,6 +312,9 @@ impl SharedPolicy {
             id: observation.id.clone(),
             action: action.into(),
             confidence: confidence as f64,
+            action_index: selected_action,
+            log_probability: confidence.max(f32::MIN_POSITIVE).ln(),
+            value_estimate: 0.0,
             dx,
             dz,
             reason,
@@ -318,6 +324,17 @@ impl SharedPolicy {
             food_target: action == "gather_food",
         }
     }
+}
+
+fn sample_action(probabilities: &[f32; ACTIONS], draw: f32) -> usize {
+    let mut cumulative = 0.0;
+    for (index, probability) in probabilities.iter().enumerate() {
+        cumulative += probability;
+        if draw < cumulative {
+            return index;
+        }
+    }
+    ACTIONS - 1
 }
 
 fn encode(observation: &Observation) -> [f32; INPUTS] {
@@ -470,6 +487,15 @@ mod tests {
     }
 
     #[test]
+    fn sampling_uses_the_full_distribution() {
+        let probabilities = [0.1, 0.2, 0.3, 0.1, 0.2, 0.1];
+        assert_eq!(sample_action(&probabilities, 0.05), 0);
+        assert_eq!(sample_action(&probabilities, 0.25), 1);
+        assert_eq!(sample_action(&probabilities, 0.55), 2);
+        assert_eq!(sample_action(&probabilities, 0.95), 5);
+    }
+
+    #[test]
     fn batch_inference_returns_one_decision_per_villager() {
         let policy = policy("batch");
         let observations = vec![observation(), observation()];
@@ -487,7 +513,7 @@ mod tests {
         sample.nearby_hostiles = 1;
         sample.threat_dx = -1.0;
 
-        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 2);
 
         assert_eq!(decision.action, "retreat");
         assert_eq!((decision.dx, decision.dz), (-1.0, 0.0));
@@ -504,7 +530,7 @@ mod tests {
         sample.shelter_score = 14.0;
         sample.shelter_is_home = true;
 
-        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 2);
 
         assert!(decision.shelter_target);
         assert!(decision.home_target);
@@ -520,7 +546,7 @@ mod tests {
         sample.needs.hunger = Some(0.9);
         assert_eq!(
             policy
-                .resolve(&sample, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+                .resolve(&sample, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0], 3)
                 .action,
             "eat"
         );
@@ -534,7 +560,7 @@ mod tests {
         sample.food_source_available = true;
         sample.food_source_dx = 3.0;
         sample.food_source_distance = 3.0;
-        let decision = policy.resolve(&sample, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 5);
         assert_eq!(decision.action, "gather_food");
         assert!(decision.food_target);
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
@@ -547,7 +573,7 @@ mod tests {
         sample.needs.energy = Some(0.9);
         assert_eq!(
             policy
-                .resolve(&sample, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+                .resolve(&sample, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0], 4)
                 .action,
             "rest"
         );
