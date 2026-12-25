@@ -99,8 +99,7 @@ impl NeuralNetwork {
             values.len() == inputs.len() && values.iter().all(|v| v.is_finite()),
             "invalid value estimates"
         );
-        let output = logits.into_data()
-            .try_into_vec::<f32>()?;
+        let output = logits.into_data().try_into_vec::<f32>()?;
 
         ensure!(
             output.len() == inputs.len() * ACTIONS,

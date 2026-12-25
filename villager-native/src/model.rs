@@ -1,6 +1,4 @@
-use crate::neural::{
-    ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork,
-};
+use crate::neural::{ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
