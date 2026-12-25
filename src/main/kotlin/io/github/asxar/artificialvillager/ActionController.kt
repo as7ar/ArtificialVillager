@@ -9,6 +9,7 @@ import java.util.UUID
 import kotlin.math.sqrt
 
 class ActionController(private val plugin: JavaPlugin, private val needsManager: VillagerNeedsManager) {
+    private val lastActions = mutableMapOf<UUID, String>()
     private val pendingShelters = mutableMapOf<UUID, Location>()
 
     fun apply(decision: VillagerDecision) {
@@ -16,21 +17,22 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
 
         val villager = Bukkit.getEntity(decision.id) as? Villager ?: run {
             pendingShelters.remove(decision.id)
+            lastActions.remove(decision.id)
             return
         }
         if (!villager.isValid || villager.isDead) {
             pendingShelters.remove(decision.id)
+            lastActions.remove(decision.id)
             return
         }
 
         completeShelterIfReached(villager)
 
         val location = villager.location
-        if (plugin.config.getBoolean("logging.villager-details", false)) {
+        val previousAction = lastActions.put(decision.id, decision.action)
+        if (plugin.config.getBoolean("logging.villager-details", false) && previousAction != decision.action) {
             plugin.logger.info(
-                "Villager ${decision.id} at ${villager.world.name} " +
-                    "(${"%.1f".format(location.x)}, ${"%.1f".format(location.y)}, ${"%.1f".format(location.z)}): " +
-                    "action=${decision.action}, confidence=${"%.3f".format(decision.confidence)}, reason=${decision.reason}"
+                "Villager ${decision.id}: ${previousAction ?: "none"} -> ${decision.action}"
             )
         }
 
