@@ -1,5 +1,7 @@
 # Neural inference protocol v1
 
+Protocol version: `1`. Every request and response includes the numeric `protocolVersion` field. The engine rejects requests using an unsupported version, and the plugin rejects responses that omit or mismatch the version. A breaking change to request fields, response fields, or action semantics must increment this value.
+
 Transport: TCP, bound to localhost by default. Encoding: UTF-8 JSON Lines. One request line receives one response line. The plugin opens a short-lived connection per observation batch.
 
 ## Decision request

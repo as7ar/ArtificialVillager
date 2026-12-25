@@ -1,4 +1,4 @@
-use crate::model::{EngineRequest, EngineResponse, SharedPolicy};
+use crate::model::{EngineRequest, EngineResponse, PROTOCOL_VERSION, SharedPolicy};
 use anyhow::{Result, bail};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -39,7 +39,13 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
         }
 
         let request: EngineRequest = serde_json::from_str(&line)?;
-        let response = match request.kind.as_str() {
+        let response = if request.protocol_version != PROTOCOL_VERSION {
+            EngineResponse::error(format!(
+                "unsupported protocol version: {}; expected {}",
+                request.protocol_version, PROTOCOL_VERSION
+            ))
+        } else {
+            match request.kind.as_str() {
             "decide" => {
                 if request.villagers.len() > 256 {
                     bail!("decision batch exceeds maximum size of 256 villagers");
@@ -54,6 +60,7 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                 EngineResponse::decisions(decisions)
             }
             other => EngineResponse::error(format!("unknown request type: {other}")),
+            }
         };
 
         let mut encoded = serde_json::to_vec(&response)?;

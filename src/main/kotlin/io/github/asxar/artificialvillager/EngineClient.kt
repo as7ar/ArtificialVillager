@@ -57,6 +57,7 @@ class EngineClient(
 
     private fun buildDecisionRequest(observations: List<VillagerObservation>) = JsonObject().apply {
         addProperty("type", "decide")
+        addProperty("protocolVersion", 1)
         add("villagers", gson.toJsonTree(observations))
     }
 
@@ -74,6 +75,9 @@ class EngineClient(
 
             val response = reader.readLine() ?: error("Engine closed the connection without a response")
             val root = gson.fromJson(response, JsonObject::class.java)
+            if (root.get("protocolVersion")?.asInt != 1) {
+                error("Unsupported engine protocol version: ${root.get(\"protocolVersion\")?.asString ?: \"missing\"}")
+            }
             if (root.get("type") != null && root.get("type").asString == "decisions") {
                 return root.getAsJsonArray("decisions")
                     .map { gson.fromJson(it, VillagerDecision::class.java) }

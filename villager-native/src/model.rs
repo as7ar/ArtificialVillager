@@ -1,8 +1,10 @@
 use crate::neural::{
-    ACTIONS, ACTION_OBSERVE, ACTION_RETREAT, ACTION_SEEK_LIGHT, INPUTS, NeuralNetwork,
+    ACTION_OBSERVE, ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+
+pub const PROTOCOL_VERSION: u32 = 1;
 
 const DARK_LIGHT_THRESHOLD: u8 = 3;
 const MINIMUM_LIGHT_GAIN: u8 = 2;
@@ -54,6 +56,7 @@ pub struct Decision {
 
 #[derive(Debug, Deserialize)]
 pub struct EngineRequest {
+    pub protocol_version: u32,
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(default)]
@@ -62,6 +65,7 @@ pub struct EngineRequest {
 
 #[derive(Debug, Serialize)]
 pub struct EngineResponse {
+    pub protocol_version: u32,
     #[serde(rename = "type")]
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,6 +77,7 @@ pub struct EngineResponse {
 impl EngineResponse {
     pub fn decisions(decisions: Vec<Decision>) -> Self {
         Self {
+            protocol_version: PROTOCOL_VERSION,
             kind: "decisions",
             decisions: Some(decisions),
             error: None,
@@ -81,6 +86,7 @@ impl EngineResponse {
 
     pub fn error(error: String) -> Self {
         Self {
+            protocol_version: PROTOCOL_VERSION,
             kind: "error",
             decisions: None,
             error: Some(error),
