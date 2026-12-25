@@ -121,15 +121,10 @@ impl SharedPolicy {
             .max_by(|left, right| left.1.total_cmp(&right.1))
             .unwrap_or((ACTION_OBSERVE, 1.0));
 
-        let (
-            action,
-            dx,
-            dz,
-            reason,
-            shelter_target,
-            target_distance,
-            home_target,
-        ) = if observation.nearby_hostiles > 0 {
+        let (action, dx, dz, reason, shelter_target, target_distance, home_target) = if observation
+            .nearby_hostiles
+            > 0
+        {
             let shelter_available = observation.shelter_score >= MINIMUM_SHELTER_SCORE
                 && observation.shelter_distance > 1.5;
             if shelter_available {
@@ -232,7 +227,11 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         observation.east_light as f32 / 15.0,
         observation.south_light as f32 / 15.0,
         observation.west_light as f32 / 15.0,
-        if observation.nearby_hostiles > 0 { 1.0 } else { 0.0 },
+        if observation.nearby_hostiles > 0 {
+            1.0
+        } else {
+            0.0
+        },
         observation.threat_dx.clamp(-1.0, 1.0) as f32,
         observation.threat_dz.clamp(-1.0, 1.0) as f32,
         if observation.is_night { 1.0 } else { 0.0 },
@@ -241,7 +240,11 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         observation.shelter_dz.clamp(-16.0, 16.0) as f32 / 16.0,
         observation.shelter_distance.clamp(0.0, 32.0) as f32 / 32.0,
         observation.shelter_score.clamp(0.0, 32.0) as f32 / 32.0,
-        if observation.shelter_is_home { 1.0 } else { 0.0 },
+        if observation.shelter_is_home {
+            1.0
+        } else {
+            0.0
+        },
     ]
 }
 
@@ -260,7 +263,10 @@ fn brightest_direction(observation: &Observation) -> (f64, f64, u8) {
 fn away_from_threat(observation: &Observation) -> (f64, f64) {
     let length = (observation.threat_dx.powi(2) + observation.threat_dz.powi(2)).sqrt();
     if length > 0.001 {
-        (observation.threat_dx / length, observation.threat_dz / length)
+        (
+            observation.threat_dx / length,
+            observation.threat_dz / length,
+        )
     } else {
         let (dx, dz, _) = brightest_direction(observation);
         (dx, dz)

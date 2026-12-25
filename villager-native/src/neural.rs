@@ -47,17 +47,20 @@ impl NeuralNetwork {
     pub fn load_or_create(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create model directory {}", parent.display()))?;
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("failed to create model directory {}", parent.display())
+            })?;
         }
 
         let device = Device::flex();
         let model = VillagerMlp::new(&device);
         let model = if path.exists() {
-            model.try_load_file(path)
+            model
+                .try_load_file(path)
                 .with_context(|| format!("failed to load Burn model {}", path.display()))?
         } else {
-            model.save_file(path)
+            model
+                .save_file(path)
                 .with_context(|| format!("failed to initialize Burn model {}", path.display()))?;
             VillagerMlp::new(&device).try_load_file(path)?
         };
@@ -70,10 +73,17 @@ impl NeuralNetwork {
             return Ok(Vec::new());
         }
 
-        let values = inputs.iter().flat_map(|input| input.iter().copied()).collect();
+        let values = inputs
+            .iter()
+            .flat_map(|input| input.iter().copied())
+            .collect();
         let data = TensorData::new(values, [inputs.len(), INPUTS]);
         let input = Tensor::<2>::from_data(data, &self.device);
-        let output = self.model.forward(input).into_data().try_into_vec::<f32>()?;
+        let output = self
+            .model
+            .forward(input)
+            .into_data()
+            .try_into_vec::<f32>()?;
 
         ensure!(
             output.len() == inputs.len() * ACTIONS,
@@ -126,12 +136,18 @@ mod tests {
     fn network_returns_valid_probabilities_for_each_input() {
         let path = model_path("probabilities");
         let network = NeuralNetwork::load_or_create(&path).unwrap();
-        let predictions = network.predict_batch(&[[0.0; INPUTS], [0.5; INPUTS]]).unwrap();
+        let predictions = network
+            .predict_batch(&[[0.0; INPUTS], [0.5; INPUTS]])
+            .unwrap();
 
         assert_eq!(predictions.len(), 2);
         for probabilities in predictions {
             assert!((probabilities.iter().sum::<f32>() - 1.0).abs() < 1e-5);
-            assert!(probabilities.iter().all(|value| value.is_finite() && *value >= 0.0));
+            assert!(
+                probabilities
+                    .iter()
+                    .all(|value| value.is_finite() && *value >= 0.0)
+            );
         }
 
         std::fs::remove_file(path).unwrap();
