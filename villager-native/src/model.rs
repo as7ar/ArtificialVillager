@@ -287,12 +287,36 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         observation.needs.social.unwrap_or(0.0).clamp(0.0, 1.0),
         observation.needs.wealth.unwrap_or(0.0).clamp(0.0, 1.0),
         observation.needs.comfort.unwrap_or(0.0).clamp(0.0, 1.0),
-        if observation.needs.hunger.is_some() { 1.0 } else { 0.0 },
-        if observation.needs.energy.is_some() { 1.0 } else { 0.0 },
-        if observation.needs.safety.is_some() { 1.0 } else { 0.0 },
-        if observation.needs.social.is_some() { 1.0 } else { 0.0 },
-        if observation.needs.wealth.is_some() { 1.0 } else { 0.0 },
-        if observation.needs.comfort.is_some() { 1.0 } else { 0.0 },
+        if observation.needs.hunger.is_some() {
+            1.0
+        } else {
+            0.0
+        },
+        if observation.needs.energy.is_some() {
+            1.0
+        } else {
+            0.0
+        },
+        if observation.needs.safety.is_some() {
+            1.0
+        } else {
+            0.0
+        },
+        if observation.needs.social.is_some() {
+            1.0
+        } else {
+            0.0
+        },
+        if observation.needs.wealth.is_some() {
+            1.0
+        } else {
+            0.0
+        },
+        if observation.needs.comfort.is_some() {
+            1.0
+        } else {
+            0.0
+        },
         observation.personality.brave.clamp(0.0, 1.0),
         observation.personality.cowardly.clamp(0.0, 1.0),
         observation.personality.social.clamp(0.0, 1.0),

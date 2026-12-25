@@ -14,6 +14,7 @@ class ArtificialVillager : JavaPlugin() {
     private lateinit var engineClient: EngineClient
     private lateinit var observer: VillagerObserver
     private lateinit var actionController: ActionController
+    private lateinit var debugOverlay: VillagerDebugOverlay
     private lateinit var villagerAiController: VillagerAiController
 
     override fun onEnable() {
@@ -29,6 +30,8 @@ class ArtificialVillager : JavaPlugin() {
         )
         observer = VillagerObserver(this)
         actionController = ActionController(this)
+        debugOverlay = VillagerDebugOverlay(this)
+        debugOverlay.start()
         villagerAiController = VillagerAiController(this)
         server.pluginManager.registerEvents(villagerAiController, this)
 
@@ -52,14 +55,19 @@ class ArtificialVillager : JavaPlugin() {
         if (observations.isEmpty()) return
 
         logger.info("Collected ${observations.size} villager observations; sending them to the Rust neural network.")
+        val observationsById = observations.associateBy { it.id }
         engineClient.decide(observations) { decisions ->
             if (!running.get()) return@decide
-            decisions.forEach(actionController::apply)
+            decisions.forEach { decision ->
+                observationsById[decision.id]?.let { debugOverlay.update(it, decision) }
+                actionController.apply(decision)
+            }
         }
     }
 
     override fun onDisable() {
         running.set(false)
+        if (::debugOverlay.isInitialized) debugOverlay.close()
         if (::engineClient.isInitialized) engineClient.close()
         ioExecutor.shutdownNow()
         logger.info("Artificial Villager disabled.")

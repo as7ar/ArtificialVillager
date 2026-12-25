@@ -13,5 +13,9 @@ simulation:
 villagers:
   disable-vanilla-goals: true
 
+debug-overlay:
+  enabled: true
+  visibility-update-interval-ticks: 20
+
 logging:
   villager-details: true
