@@ -21,7 +21,6 @@ struct Pending {
     hunger: Option<f32>,
     energy: Option<f32>,
     hostiles: usize,
-    light: u8,
     food: bool,
     at: Instant,
 }
@@ -87,7 +86,6 @@ impl RolloutBuffer {
                 hunger: obs.needs.hunger,
                 energy: obs.needs.energy,
                 hostiles: obs.nearby_hostiles,
-                light: obs.current_light,
                 food: obs.food_available,
                 at: now,
             });
@@ -122,12 +120,31 @@ fn reward(previous: &Pending, current: &Observation) -> f32 {
         .zip(current.needs.energy)
         .map_or(0.0, |(before, after)| before - after);
     let threat = (previous.hostiles as f32 - current.nearby_hostiles as f32).clamp(-1.0, 1.0);
-    let light = (current.current_light as f32 - previous.light as f32) / 15.0;
+    let light = light_reward(current.current_light);
     let food = if !previous.food && current.food_available {
         0.5
     } else {
         0.0
     };
-    (health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light * 0.25 + food)
+    (health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light + food)
         .clamp(-5.0, 5.0)
+}
+
+fn light_reward(light: u8) -> f32 {
+    if light >= 10 { 0.25 } else { -0.25 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::light_reward;
+
+    #[test]
+    fn light_reward_uses_threshold() {
+        for light in 0..=9 {
+            assert!(light_reward(light) < 0.0);
+        }
+        for light in 10..=15 {
+            assert!(light_reward(light) > 0.0);
+        }
+    }
 }
