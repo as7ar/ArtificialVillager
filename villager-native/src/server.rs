@@ -46,7 +46,7 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
             ))
         } else {
             match request.kind.as_str() {
-            "decide" => {
+                "decide" => {
                 if request.villagers.len() > 256 {
                     bail!("decision batch exceeds maximum size of 256 villagers");
                 }
@@ -59,7 +59,7 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                 );
                 EngineResponse::decisions(decisions)
             }
-            other => EngineResponse::error(format!("unknown request type: {other}")),
+                other => EngineResponse::error(format!("unknown request type: {other}")),
             }
         };
 

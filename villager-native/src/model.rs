@@ -55,6 +55,7 @@ pub struct Decision {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EngineRequest {
     pub protocol_version: u32,
     #[serde(rename = "type")]
@@ -64,6 +65,7 @@ pub struct EngineRequest {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EngineResponse {
     pub protocol_version: u32,
     #[serde(rename = "type")]
