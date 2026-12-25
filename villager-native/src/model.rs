@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn batch_inference_returns_one_decision_per_villager() {
-        let policy = policy("batch");
+        let mut policy = policy("batch");
         let observations = vec![observation(), observation()];
         let decisions = policy.decide_batch(&observations).unwrap();
 
