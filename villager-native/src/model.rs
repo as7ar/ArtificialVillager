@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn observation_encoding_includes_needs_and_personality_features() {
-        let sample = observation();
+        let mut sample = observation();
         sample.needs.safety = Some(0.75);
         let encoded = encode(&sample);
 
