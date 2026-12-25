@@ -1,0 +1,7 @@
+name: ArtificialVillager
+version: '${version}'
+
+main: io.github.asxar.artificialvilliager.ArtificalVillager
+bootstrapper: io.github.asxar.artificialvilliager.ArtificalVillagerBootstrap
+api-version: '26.4.1'
+load: POSTWORLD

@@ -1,0 +1,19 @@
+[versions]
+kotlin = "2.4.21"
+
+paper-api = "26.4.1.build.+"
+minecraft = "26.4.1"
+
+shadow = "9.6.1"
+fruit = "0.6.1"
+fassionfruit = "0.6.2"
+
+[libraries]
+paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
+kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib-jdk8", version.ref = "kotlin" }
+fruit = { module = "io.github.fassionfruit:core", version.ref = "fruit" }
+fruit-dsl = { module = "io.github.fassionfruit:kotlin-dsl", version.ref = "fruit" }
+
+[plugins]
+shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
+fassionfruit = { id = "io.github.fassionfruit", version.ref = "fassionfruit" }
