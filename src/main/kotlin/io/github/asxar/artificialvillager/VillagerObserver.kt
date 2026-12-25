@@ -45,10 +45,10 @@ class VillagerObserver {
                     threatDx = threatDirection?.x ?: 0.0,
                     threatDz = threatDirection?.z ?: 0.0,
                     isNight = world.time in 13_000L..23_000L,
-                    shelterDx = shelter?.first ?: 0.0,
-                    shelterDz = shelter?.second ?: 0.0,
-                    shelterDistance = shelter?.third ?: 0.0,
-                    shelterScore = shelter?.fourth ?: 0.0
+                    shelterDx = shelter?.dx ?: 0.0,
+                    shelterDz = shelter?.dz ?: 0.0,
+                    shelterDistance = shelter?.distance ?: 0.0,
+                    shelterScore = shelter?.score ?: 0.0
                 )
             }
             .toList()

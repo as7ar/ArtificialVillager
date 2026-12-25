@@ -26,7 +26,7 @@ class ArtificialVillager : JavaPlugin() {
             executor = ioExecutor
         )
         observer = VillagerObserver()
-        actionController = ActionController(this)
+        actionController = ActionController(this, engineClient::reward)
 
         val interval = config.getLong("simulation.interval-ticks", 40L).coerceAtLeast(20L)
         running.set(true)
