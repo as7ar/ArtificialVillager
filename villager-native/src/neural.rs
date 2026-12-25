@@ -39,7 +39,10 @@ impl VillagerMlp {
     pub fn forward(&self, input: Tensor<2>) -> (Tensor<2>, Tensor<2>) {
         let hidden = self.input.forward(input).tanh();
         let features = self.hidden.forward(hidden).tanh();
-        (self.output.forward(features.clone()), self.value.forward(features))
+        (
+            self.output.forward(features.clone()),
+            self.value.forward(features),
+        )
     }
 }
 
@@ -92,7 +95,10 @@ impl NeuralNetwork {
         let input = Tensor::<2>::from_data(data, &self.device);
         let (logits, values) = self.model.forward(input);
         let values = values.into_data().try_into_vec::<f32>()?;
-        ensure!(values.len() == inputs.len() && values.iter().all(|v| v.is_finite()), "invalid value estimates");
+        ensure!(
+            values.len() == inputs.len() && values.iter().all(|v| v.is_finite()),
+            "invalid value estimates"
+        );
         let output = logits.into_data()
             .try_into_vec::<f32>()?;
 
@@ -106,9 +112,16 @@ impl NeuralNetwork {
             remainder.is_empty(),
             "Burn returned an incomplete action row"
         );
-        chunks.iter().zip(values).map(|(chunk, value)| {
-            Ok(Prediction { probabilities: softmax(chunk)?, value })
-        }).collect()
+        chunks
+            .iter()
+            .zip(values)
+            .map(|(chunk, value)| {
+                Ok(Prediction {
+                    probabilities: softmax(chunk)?,
+                    value,
+                })
+            })
+            .collect()
     }
 }
 

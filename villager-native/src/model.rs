@@ -1,5 +1,5 @@
 use crate::neural::{
-    ACTION_OBSERVE, ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork,
+    ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -168,7 +168,12 @@ impl SharedPolicy {
             .collect())
     }
 
-    fn resolve(&self, observation: &Observation, probabilities: [f32; ACTIONS], selected_action: usize) -> Decision {
+    fn resolve(
+        &self,
+        observation: &Observation,
+        probabilities: [f32; ACTIONS],
+        selected_action: usize,
+    ) -> Decision {
         let confidence = probabilities[selected_action];
 
         let (action, dx, dz, reason, shelter_target, target_distance, home_target) =
