@@ -34,6 +34,8 @@ pub struct Observation {
     pub shelter_distance: f64,
     #[serde(default)]
     pub shelter_score: f64,
+    #[serde(default)]
+    pub shelter_is_home: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +49,7 @@ pub struct Decision {
     pub reason: String,
     pub shelter_target: bool,
     pub target_distance: f64,
+    pub home_target: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -218,7 +221,7 @@ impl SharedPolicy {
         let state = self.villagers.entry(observation.id.clone()).or_default();
         state.decisions += 1;
 
-        let (action, dx, dz, reason, shelter_target, target_distance) =
+        let (action, dx, dz, reason, shelter_target, target_distance, home_target) =
             if observation.nearby_hostiles > 0 {
                 let shelter_available = observation.shelter_score >= MINIMUM_SHELTER_SCORE
                     && observation.shelter_distance > 1.5;
@@ -237,6 +240,7 @@ impl SharedPolicy {
                         ),
                         true,
                         observation.shelter_distance,
+                        observation.shelter_is_home,
                     )
                 } else {
                     let (dx, dz) = away_from_threat(observation);
@@ -247,6 +251,7 @@ impl SharedPolicy {
                         "hostile detected; no safe shelter found".to_string(),
                         false,
                         0.0,
+                        false,
                     )
                 }
             } else if observation.current_light <= DARK_LIGHT_THRESHOLD {
@@ -262,6 +267,7 @@ impl SharedPolicy {
                         ),
                         false,
                         0.0,
+                        false,
                     )
                 } else {
                     (
@@ -271,6 +277,7 @@ impl SharedPolicy {
                         "dark area detected, but no meaningfully brighter adjacent direction".to_string(),
                         false,
                         0.0,
+                        false,
                     )
                 }
             } else {
@@ -281,6 +288,7 @@ impl SharedPolicy {
                     "area is sufficiently lit and no hostile is nearby".to_string(),
                     false,
                     0.0,
+                    false,
                 )
             };
 
@@ -293,6 +301,7 @@ impl SharedPolicy {
             reason,
             shelter_target,
             target_distance,
+            home_target,
         }
     }
 
@@ -371,6 +380,7 @@ mod tests {
             shelter_dz: 0.0,
             shelter_distance: 0.0,
             shelter_score: 0.0,
+            shelter_is_home: false,
         }
     }
 
@@ -429,9 +439,11 @@ mod tests {
         sample.shelter_dz = 0.0;
         sample.shelter_distance = 6.0;
         sample.shelter_score = 14.0;
+        sample.shelter_is_home = true;
 
         let decision = policy.decide(&sample);
         assert!(decision.shelter_target);
+        assert!(decision.home_target);
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
         assert_eq!(decision.target_distance, 6.0);
     }

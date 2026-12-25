@@ -21,7 +21,8 @@ data class VillagerObservation(
     val shelterDx: Double,
     val shelterDz: Double,
     val shelterDistance: Double,
-    val shelterScore: Double
+    val shelterScore: Double,
+    val shelterIsHome: Boolean
 )
 
 data class VillagerDecision(
@@ -32,5 +33,6 @@ data class VillagerDecision(
     val dz: Double = 0.0,
     val reason: String = "",
     val shelterTarget: Boolean = false,
-    val targetDistance: Double = 0.0
+    val targetDistance: Double = 0.0,
+    val homeTarget: Boolean = false
 )

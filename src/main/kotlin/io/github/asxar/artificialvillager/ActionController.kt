@@ -56,7 +56,11 @@ class ActionController(
             radius
         }
         val destination = villager.location.clone().add(dx / length * travelDistance, 0.0, dz / length * travelDistance)
-        destination.y = villager.world.getHighestBlockYAt(destination) + 1.0
+        destination.y = if (decision.homeTarget) {
+            location.y
+        } else {
+            villager.world.getHighestBlockYAt(destination) + 1.0
+        }
         if (!isSafeDestination(villager, destination)) {
             plugin.logger.fine("Rejected unsafe destination for villager ${decision.id}: ${destination.blockX}, ${destination.blockY}, ${destination.blockZ}")
             return

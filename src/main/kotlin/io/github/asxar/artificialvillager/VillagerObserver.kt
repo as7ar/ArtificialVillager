@@ -4,6 +4,7 @@ import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.block.Block
 import org.bukkit.entity.Monster
+import org.bukkit.entity.memory.MemoryKey
 import org.bukkit.entity.Villager
 import kotlin.math.sqrt
 
@@ -48,7 +49,8 @@ class VillagerObserver {
                     shelterDx = shelter?.dx ?: 0.0,
                     shelterDz = shelter?.dz ?: 0.0,
                     shelterDistance = shelter?.distance ?: 0.0,
-                    shelterScore = shelter?.score ?: 0.0
+                    shelterScore = shelter?.score ?: 0.0,
+                    shelterIsHome = shelter?.isHome ?: false
                 )
             }
             .toList()
@@ -57,40 +59,81 @@ class VillagerObserver {
     private fun findShelter(villager: Villager): Shelter? {
         val origin = villager.location
         val world = villager.world
+        val home = villager.getMemory(MemoryKey.HOME)
+
+        if (home != null && home.world == world) {
+            findShelterNear(
+                villager = villager,
+                center = home,
+                radius = 2,
+                horizontalStep = 1,
+                verticalRange = 1,
+                minimumDistance = 1.6,
+                home = true
+            )?.let { return it }
+        }
+
+        return findShelterNear(
+            villager = villager,
+            center = origin,
+            radius = 12,
+            horizontalStep = 4,
+            verticalRange = 3,
+            minimumDistance = 2.0,
+            home = false
+        )
+    }
+
+    private fun findShelterNear(
+        villager: Villager,
+        center: org.bukkit.Location,
+        radius: Int,
+        horizontalStep: Int,
+        verticalRange: Int,
+        minimumDistance: Double,
+        home: Boolean
+    ): Shelter? {
+        val world = villager.world
+        val origin = villager.location
         var best: Shelter? = null
 
-        for (offsetX in -12..12 step 4) {
-            for (offsetZ in -12..12 step 4) {
-                val blockX = origin.blockX + offsetX
-                val blockZ = origin.blockZ + offsetZ
-                val feetY = world.getHighestBlockYAt(blockX, blockZ) + 1
-                val feet = world.getBlockAt(blockX, feetY, blockZ)
-                val head = feet.getRelative(0, 1, 0)
-                val roof = feet.getRelative(0, 2, 0)
-                val floor = feet.getRelative(0, -1, 0)
-                val distanceX = blockX + 0.5 - origin.x
-                val distanceZ = blockZ + 0.5 - origin.z
-                val distance = sqrt(distanceX * distanceX + distanceZ * distanceZ)
+        for (offsetX in -radius..radius step horizontalStep) {
+            for (offsetZ in -radius..radius step horizontalStep) {
+                val blockX = center.blockX + offsetX
+                val blockZ = center.blockZ + offsetZ
+                if (!world.isChunkLoaded(blockX shr 4, blockZ shr 4)) continue
 
-                if (distance < 2.0 || distance > 16.0) continue
-                if (!feet.isPassable || !head.isPassable || !roof.type.isSolid || !floor.type.isSolid) continue
-                if (feet.isLiquid || feet.lightLevel < 8) continue
+                for (feetY in center.blockY - verticalRange..center.blockY + verticalRange) {
+                    if (home && feetY != origin.blockY) continue
 
-                val walls = listOf(
-                    feet.getRelative(1, 0, 0),
-                    feet.getRelative(-1, 0, 0),
-                    feet.getRelative(0, 0, 1),
-                    feet.getRelative(0, 0, -1)
-                ).count { it.type.isSolid }
-                if (walls < 2) continue
+                    val feet = world.getBlockAt(blockX, feetY, blockZ)
+                    val head = feet.getRelative(0, 1, 0)
+                    val roof = feet.getRelative(0, 2, 0)
+                    val floor = feet.getRelative(0, -1, 0)
+                    val distanceX = blockX + 0.5 - origin.x
+                    val distanceZ = blockZ + 0.5 - origin.z
+                    val distance = sqrt(distanceX * distanceX + distanceZ * distanceZ)
 
-                val hostileNearby = world.getNearbyEntities(feet.location, 8.0, 5.0, 8.0)
-                    .any { it is Monster }
-                if (hostileNearby) continue
+                    if (distance < minimumDistance || distance > 16.0) continue
+                    if (!feet.isPassable || !head.isPassable || !roof.type.isSolid || !floor.type.isSolid) continue
+                    if (feet.isLiquid || feet.lightLevel < 8) continue
 
-                val score = feet.lightLevel + walls * 2.0 - distance * 0.25
-                if (best == null || score > best.score) {
-                    best = Shelter(distanceX, distanceZ, distance, score)
+                    val walls = listOf(
+                        feet.getRelative(1, 0, 0),
+                        feet.getRelative(-1, 0, 0),
+                        feet.getRelative(0, 0, 1),
+                        feet.getRelative(0, 0, -1)
+                    ).count { it.type.isSolid }
+                    if (walls < 2) continue
+
+                    val hostileNearby = world.getNearbyEntities(feet.location, 8.0, 5.0, 8.0)
+                        .any { it is Monster }
+                    if (hostileNearby) continue
+
+                    val score = feet.lightLevel + walls * 2.0 - distance * 0.25 + (if (home) 1000.0 else 0.0)
+                    if (best == null || score > best.score) {
+                        best = Shelter(distanceX, distanceZ, distance, score, home)
+                    }
                 }
             }
         }
@@ -107,6 +150,7 @@ class VillagerObserver {
         val dx: Double,
         val dz: Double,
         val distance: Double,
-        val score: Double
+        val score: Double,
+        val isHome: Boolean
     )
 }

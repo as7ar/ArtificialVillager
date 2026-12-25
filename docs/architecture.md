@@ -17,7 +17,7 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 ## Decision cycle
 
 1. The plugin collects a bounded batch of loaded villagers.
-2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count, time of day, and the best nearby shelter candidate.
+2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count, time of day, and the best nearby shelter candidate. A valid `MemoryKey.HOME` location is checked first and receives priority over generic shelters.
 3. The plugin sends the batch asynchronously to the Rust engine.
 4. Rust evaluates each observation with one shared MLP. UUID-keyed agent state remains separate.
 5. Rust returns action proposals and a confidence score.
@@ -51,7 +51,8 @@ Reward events are currently accumulated per villager in memory. They do not upda
 
 - Brightness is a risk signal, not an absolute truth.
 - Nearby hostile mobs trigger a retreat proposal.
-- When a suitable shelter is found, retreat prefers that shelter over a straight-line escape.
+- When a suitable home is found through the villager's `HOME` memory, retreat prefers it over generic shelters and straight-line escape.
+- Generic shelter candidates are searched around the villager's current elevation instead of assuming the highest block is a safe indoor position.
 - A shelter candidate needs a solid floor and roof, at least two solid surrounding sides, sufficient light, and no nearby hostile mob.
 - Candidate destinations are checked for passability and light.
 - Unknown or malformed actions are ignored.
