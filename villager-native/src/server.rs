@@ -17,11 +17,9 @@ pub async fn run(address: &str, policy: Arc<Mutex<SharedPolicy>>) -> Result<()> 
         let (stream, peer) = listener.accept().await?;
         let policy = Arc::clone(&policy);
         tokio::spawn(async move {
-            info!(%peer, "plugin connected to AI engine");
             if let Err(error) = handle(stream, policy).await {
                 warn!(%peer, %error, "client connection failed");
             }
-            info!(%peer, "plugin disconnected from AI engine");
         });
     }
 }
@@ -50,13 +48,8 @@ async fn handle(stream: TcpStream, policy: Arc<Mutex<SharedPolicy>>) -> Result<(
                     if request.villagers.len() > 256 {
                         bail!("decision batch exceeds maximum size of 256 villagers");
                     }
-                    let policy = policy.lock().await;
+                    let mut policy = policy.lock().await;
                     let decisions = policy.decide_batch(&request.villagers)?;
-                    info!(
-                        villagers = request.villagers.len(),
-                        decisions = decisions.len(),
-                        "processed Burn inference batch"
-                    );
                     EngineResponse::decisions(decisions)
                 }
                 other => EngineResponse::error(format!("unknown request type: {other}")),

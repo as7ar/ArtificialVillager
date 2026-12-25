@@ -1,6 +1,7 @@
 use crate::neural::{ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use crate::rollout::RolloutBuffer;
 
 pub const PROTOCOL_VERSION: u32 = 4;
 
@@ -138,14 +139,15 @@ impl EngineResponse {
 
 pub struct SharedPolicy {
     network: NeuralNetwork,
+    rollout: RolloutBuffer,
 }
 
 impl SharedPolicy {
     pub fn new(network: NeuralNetwork) -> Self {
-        Self { network }
+        Self { network, rollout: RolloutBuffer::new() }
     }
 
-    pub fn decide_batch(&self, observations: &[Observation]) -> Result<Vec<Decision>> {
+    pub fn decide_batch(&mut self, observations: &[Observation]) -> Result<Vec<Decision>> {
         ensure!(
             observations.len() <= 256,
             "decision batch exceeds maximum size of 256 villagers"
@@ -154,7 +156,7 @@ impl SharedPolicy {
         let inputs = observations.iter().map(encode).collect::<Vec<_>>();
         let predictions = self.network.predict_batch(&inputs)?;
 
-        Ok(observations
+        let decisions: Vec<Decision> = observations
             .iter()
             .zip(predictions)
             .map(|(observation, prediction)| {
@@ -163,7 +165,9 @@ impl SharedPolicy {
                 decision.value_estimate = prediction.value;
                 decision
             })
-            .collect())
+            .collect();
+        self.rollout.record(observations, &inputs, &decisions);
+        Ok(decisions)
     }
 
     fn resolve(

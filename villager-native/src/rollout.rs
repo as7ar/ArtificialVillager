@@ -1,0 +1,104 @@
+use crate::{model::{Decision, Observation}, neural::INPUTS};
+use serde::Serialize;
+use std::{collections::HashMap, fs::{self, OpenOptions}, io::Write, path::PathBuf, time::{Duration, Instant}};
+use tracing::warn;
+
+struct Pending {
+    state: [f32; INPUTS],
+    action: usize,
+    log_probability: f32,
+    value: f32,
+    health: f64,
+    hunger: Option<f32>,
+    energy: Option<f32>,
+    hostiles: usize,
+    light: u8,
+    food: bool,
+    at: Instant,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Transition<'a> {
+    id: &'a str,
+    state: &'a [f32],
+    action: usize,
+    log_probability: f32,
+    value: f32,
+    reward: f32,
+    next_state: &'a [f32],
+}
+
+pub struct RolloutBuffer {
+    pending: HashMap<String, Pending>,
+    path: PathBuf,
+}
+
+impl RolloutBuffer {
+    pub fn new() -> Self {
+        Self {
+            pending: HashMap::new(),
+            path: std::env::var_os("AV_ROLLOUT_PATH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("data/rollout.jsonl")),
+        }
+    }
+
+    pub fn record(&mut self, observations: &[Observation], inputs: &[[f32; INPUTS]], decisions: &[Decision]) {
+        let now = Instant::now();
+        self.pending.retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
+        let mut lines = Vec::new();
+        for ((obs, state), decision) in observations.iter().zip(inputs).zip(decisions) {
+            if let Some(previous) = self.pending.remove(&obs.id) {
+                let transition = Transition {
+                    id: &obs.id,
+                    state: &previous.state,
+                    action: previous.action,
+                    log_probability: previous.log_probability,
+                    value: previous.value,
+                    reward: reward(&previous, obs),
+                    next_state: state,
+                };
+                if let Ok(mut line) = serde_json::to_vec(&transition) {
+                    line.push(b'\n');
+                    lines.extend(line);
+                }
+            }
+            self.pending.insert(obs.id.clone(), Pending {
+                state: *state,
+                action: decision.action_index,
+                log_probability: decision.log_probability,
+                value: decision.value_estimate,
+                health: obs.health,
+                hunger: obs.needs.hunger,
+                energy: obs.needs.energy,
+                hostiles: obs.nearby_hostiles,
+                light: obs.current_light,
+                food: obs.food_available,
+                at: now,
+            });
+        }
+        if lines.is_empty() { return; }
+        let result = (|| -> std::io::Result<()> {
+            if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                fs::create_dir_all(parent)?;
+            }
+            OpenOptions::new().create(true).append(true).open(&self.path)?.write_all(&lines)
+        })();
+        if let Err(error) = result {
+            warn!(%error, path = %self.path.display(), "failed to save rollout");
+        }
+    }
+}
+
+fn reward(previous: &Pending, current: &Observation) -> f32 {
+    let health = ((current.health - previous.health) / 20.0).clamp(-1.0, 1.0) as f32;
+    let hunger = previous.hunger.zip(current.needs.hunger)
+        .map_or(0.0, |(before, after)| before - after);
+    let energy = previous.energy.zip(current.needs.energy)
+        .map_or(0.0, |(before, after)| before - after);
+    let threat = (previous.hostiles as f32 - current.nearby_hostiles as f32).clamp(-1.0, 1.0);
+    let light = (current.current_light as f32 - previous.light as f32) / 15.0;
+    let food = if !previous.food && current.food_available { 0.5 } else { 0.0 };
+    (health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light * 0.25 + food).clamp(-5.0, 5.0)
+}
