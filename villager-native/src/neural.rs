@@ -13,7 +13,7 @@ use std::{
 };
 use tracing::{debug, warn};
 
-pub const INPUTS: usize = 41;
+pub const INPUTS: usize = 42;
 pub const HIDDEN: usize = 64;
 pub const FEATURES: usize = 32;
 pub const ACTIONS: usize = 7;
@@ -26,6 +26,11 @@ pub const ACTION_REST: usize = 4;
 pub const ACTION_GATHER_FOOD: usize = 5;
 pub const ACTION_SOCIALIZE: usize = 6;
 
+pub const DARK_LIGHT_THRESHOLD: u8 = 3;
+pub const MINIMUM_LIGHT_GAIN: u8 = 2;
+pub const SOCIAL_DISTANCE: f32 = 2.5;
+
+const MASKED_LOGIT: f32 = -1e9;
 const TRAIN_BATCH: usize = 32;
 const LEARNING_RATE: f64 = 3e-4;
 const DISCOUNT: f32 = 0.99;
@@ -188,12 +193,17 @@ impl NeuralNetwork {
         let size = batch.len();
         let states = batch.iter().flat_map(|e| e.state).collect::<Vec<_>>();
         let actions = batch.iter().map(|e| e.action as i64).collect::<Vec<_>>();
+        let biases = batch
+            .iter()
+            .flat_map(|e| action_bias(&e.state))
+            .collect::<Vec<_>>();
+        let biases = Tensor::<2>::from_data(TensorData::new(biases, [size, ACTIONS]), &device);
         let states = Tensor::<2>::from_data(TensorData::new(states, [size, INPUTS]), &device);
         let actions = Tensor::<2, Int>::from_data(TensorData::new(actions, [size, 1]), &device);
         let targets = Tensor::<2>::from_data(TensorData::new(targets, [size, 1]), &device);
 
         let (logits, values) = self.model.forward(states);
-        let log_probabilities = log_softmax(logits, 1);
+        let log_probabilities = log_softmax(logits + biases, 1);
         let advantages = targets - values;
         let actor_loss = (log_probabilities.clone().gather(1, actions)
             * advantages.clone().detach())
@@ -299,9 +309,15 @@ impl NeuralNetwork {
         chunks
             .iter()
             .zip(values)
-            .map(|(chunk, value)| {
+            .zip(inputs)
+            .map(|((chunk, value), input)| {
+                let masked = chunk
+                    .iter()
+                    .zip(action_bias(input))
+                    .map(|(logit, bias)| logit + bias)
+                    .collect::<Vec<_>>();
                 Ok(Prediction {
-                    probabilities: softmax(chunk)?,
+                    probabilities: softmax(&masked)?,
                     value,
                 })
             })
@@ -312,6 +328,21 @@ impl NeuralNetwork {
 fn scalar<const D: usize>(tensor: Tensor<D>) -> Result<f32> {
     let values = tensor.into_data().try_into_vec::<f32>()?;
     values.first().copied().context("empty loss tensor")
+}
+
+fn action_bias(state: &[f32; INPUTS]) -> [f32; ACTIONS] {
+    let light = (state[0] * 15.0).round() as u8;
+    let brightest = state[1..5].iter().copied().fold(0.0, f32::max);
+    let brightest = (brightest * 15.0).round() as u8;
+    let distance = (state[39].powi(2) + state[40].powi(2)).sqrt() * 16.0;
+    let mut valid = [true; ACTIONS];
+    valid[ACTION_SEEK_LIGHT] =
+        light <= DARK_LIGHT_THRESHOLD && brightest >= light + MINIMUM_LIGHT_GAIN;
+    valid[ACTION_RETREAT] = state[5] > 0.5;
+    valid[ACTION_EAT] = state[41] > 0.5;
+    valid[ACTION_GATHER_FOOD] = state[35] > 0.5;
+    valid[ACTION_SOCIALIZE] = state[38] > 0.5 && distance > SOCIAL_DISTANCE;
+    valid.map(|valid| if valid { 0.0 } else { MASKED_LOGIT })
 }
 
 fn softmax(logits: &[f32]) -> Result<[f32; ACTIONS]> {
@@ -394,6 +425,22 @@ mod tests {
         let actual = loaded.predict_batch(&input).unwrap();
 
         assert_eq!(expected, actual);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn unavailable_actions_have_no_probability() {
+        let path = model_path("mask");
+        let network = NeuralNetwork::load_or_create(&path).unwrap();
+        let probabilities = network
+            .predict_batch(&[[0.0; INPUTS]])
+            .unwrap()
+            .remove(0)
+            .probabilities;
+        for (action, probability) in probabilities.iter().enumerate() {
+            let available = action == ACTION_OBSERVE || action == ACTION_REST;
+            assert_eq!(*probability > 0.0, available);
+        }
         std::fs::remove_file(path).unwrap();
     }
 

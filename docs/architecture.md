@@ -18,7 +18,7 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 1. The plugin collects a bounded batch of loaded villagers.
 2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count and direction, time of day, and the best nearby shelter candidate. A valid HOME memory location is checked first.
 3. The plugin sends the batch to the Rust engine over TCP with protocol version `5`; the engine rejects unsupported versions before inference.
-4. Rust normalizes each observation into a fixed 41-feature vector.
+4. Rust normalizes each observation into a fixed 42-feature vector.
 5. Burn evaluates the entire batch with a shared multilayer perceptron.
 6. The model returns probabilities for observe, seek-light, retreat, eat, rest, gather-food, and socialize.
 7. The policy resolver translates the network's selected action into a direction or shelter target. It rejects proposals that cannot currently be executed, but it does not replace the network's action choice with hunger/energy thresholds or an unconditional hostile-mob override.
@@ -27,7 +27,7 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 
 ## Neural network
 
-The inference model is a shared Burn 41-64-32 multilayer perceptron with a seven-action actor head and a scalar critic head:
+The inference model is a shared Burn 42-64-32 multilayer perceptron with a seven-action actor head and a scalar critic head:
 
 - Input: the original 15 environment features, six nullable needs with six availability flags, and eight persistent personality traits.
 - Hidden layers: 64 and 32 neurons, each using tanh activation.
@@ -36,7 +36,7 @@ The inference model is a shared Burn 41-64-32 multilayer perceptron with a seven
 - Model parameters are shared by all villagers. Each observation remains independent.
 - Inference is batched, with one tensor forward pass per decision batch.
 
-The model is stored as a Burnpack .bpk checkpoint. AV_MODEL_PATH selects its location; the default is models/villager-v6.bpk. If no checkpoint exists, the engine initializes and saves a new model. Existing checkpoints are loaded with shape validation by Burn.
+The model is stored as a Burnpack .bpk checkpoint. AV_MODEL_PATH selects its location; the default is models/villager-v7.bpk. If no checkpoint exists, the engine initializes and saves a new model. Existing checkpoints are loaded with shape validation by Burn.
 
 The resolver only validates whether the selected action has the required context and calculates a target direction. Kotlin independently rejects unsafe or impossible movement destinations.
 
@@ -49,6 +49,12 @@ The reward for a decision is computed when the same villager is observed again w
 Each update appends a JSON line to `*.metrics.jsonl` with the transition and death counts, mean reward, mean light, per-action counts and mean rewards (in action index order), losses and entropy. Mean reward is not comparable between light reward modes; compare deaths and mean light instead.
 
 The minimum destination light level does not apply to retreat. A villager that dies or transforms ends its episode with a reward of -5. When there are more villagers than the batch limit, they are processed in rotation.
+
+Actions that cannot currently be executed are masked out of the policy distribution, both when sampling and when training. Food availability is part of the model input.
+
+## Simulation
+
+`cargo run --release --example simulate -- 3000` trains a fresh policy in a simplified headless world and prints deaths and needs for each tenth of the run. Add `--random` for a random-action baseline. It checks that learning works; its numbers do not predict behavior on a real server.
 
 ## Vanilla AI boundary
 

@@ -1,6 +1,7 @@
 use crate::neural::{
     ACTION_EAT, ACTION_GATHER_FOOD, ACTION_REST, ACTION_RETREAT, ACTION_SEEK_LIGHT,
-    ACTION_SOCIALIZE, ACTIONS, INPUTS, NeuralNetwork,
+    ACTION_SOCIALIZE, ACTIONS, DARK_LIGHT_THRESHOLD, INPUTS, MINIMUM_LIGHT_GAIN, NeuralNetwork,
+    SOCIAL_DISTANCE,
 };
 use crate::rollout::RolloutBuffer;
 use anyhow::{Result, ensure};
@@ -9,10 +10,7 @@ use tracing::warn;
 
 pub const PROTOCOL_VERSION: u32 = 5;
 
-const DARK_LIGHT_THRESHOLD: u8 = 3;
-const MINIMUM_LIGHT_GAIN: u8 = 2;
 const MINIMUM_SHELTER_SCORE: f64 = 8.0;
-const SOCIAL_DISTANCE: f64 = 2.5;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -315,7 +313,7 @@ impl SharedPolicy {
                 }
                 ACTION_SOCIALIZE
                     if observation.villager_available
-                        && observation.villager_distance > SOCIAL_DISTANCE =>
+                        && observation.villager_distance > f64::from(SOCIAL_DISTANCE) =>
                 {
                     let length = (observation.villager_dx.powi(2)
                         + observation.villager_dz.powi(2))
@@ -327,7 +325,7 @@ impl SharedPolicy {
                         observation.villager_dz / length,
                         "neural policy selected socialize".to_string(),
                         false,
-                        observation.villager_distance - SOCIAL_DISTANCE + 1.0,
+                        observation.villager_distance - f64::from(SOCIAL_DISTANCE) + 1.0,
                         false,
                     )
                 }
@@ -395,7 +393,10 @@ fn sample_action(probabilities: &[f32; ACTIONS], draw: f32) -> usize {
             return index;
         }
     }
-    ACTIONS - 1
+    probabilities
+        .iter()
+        .rposition(|probability| *probability > 0.0)
+        .unwrap_or(0)
 }
 
 fn encode(observation: &Observation) -> [f32; INPUTS] {
@@ -481,6 +482,7 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         },
         observation.villager_dx.clamp(-16.0, 16.0) as f32 / 16.0,
         observation.villager_dz.clamp(-16.0, 16.0) as f32 / 16.0,
+        if observation.food_available { 1.0 } else { 0.0 },
     ]
 }
 
@@ -695,7 +697,7 @@ mod tests {
         sample.needs.safety = Some(0.75);
         let encoded = encode(&sample);
 
-        assert_eq!(encoded.len(), 41);
+        assert_eq!(encoded.len(), 42);
         assert_eq!(encoded[0], 2.0 / 15.0);
         assert_eq!(encoded[14], 0.0);
         assert_eq!(encoded[15], 0.0);
