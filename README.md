@@ -15,7 +15,7 @@ This repository is at the Phase 1 foundation stage.
 - Paper plugin collects villager observations in bounded batches.
 - Observations include local block light, four directional light samples, hostile count and direction, health, day/night state, a candidate shelter, a measured safety urgency, and eight persistent personality traits.
 - A Tokio TCP service receives observations and returns action proposals.
-- Burn evaluates observations with a shared 38-64-32 network, a six-action actor head and a scalar critic head. Actions are sampled from the policy distribution.
+- Burn evaluates observations with a shared 41-64-32 network, a seven-action actor head and a scalar critic head. Actions are sampled from the policy distribution.
 - The model is persisted as a Burnpack checkpoint and loaded on engine startup.
 - Bukkit world access and movement remain on the main thread.
 
@@ -47,7 +47,7 @@ Copy the shaded JAR from build/libs/ into the Paper server's plugins directory. 
 
 By default, the engine listens on 127.0.0.1:47621. Configure the connection in plugins/ArtificialVillager/config.yml.
 
-The model checkpoint defaults to villager-native/models/villager-v5.bpk. Override it with the AV_MODEL_PATH environment variable.
+The model checkpoint defaults to villager-native/models/villager-v6.bpk. Override it with the AV_MODEL_PATH environment variable.
 
 ## Architecture
 

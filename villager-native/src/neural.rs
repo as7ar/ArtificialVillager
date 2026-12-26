@@ -8,10 +8,10 @@ use burn::{
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
-pub const INPUTS: usize = 38;
+pub const INPUTS: usize = 41;
 pub const HIDDEN: usize = 64;
 pub const FEATURES: usize = 32;
-pub const ACTIONS: usize = 6;
+pub const ACTIONS: usize = 7;
 
 pub const ACTION_OBSERVE: usize = 0;
 pub const ACTION_SEEK_LIGHT: usize = 1;
@@ -19,6 +19,7 @@ pub const ACTION_RETREAT: usize = 2;
 pub const ACTION_EAT: usize = 3;
 pub const ACTION_REST: usize = 4;
 pub const ACTION_GATHER_FOOD: usize = 5;
+pub const ACTION_SOCIALIZE: usize = 6;
 
 const TRAIN_BATCH: usize = 32;
 const LEARNING_RATE: f64 = 3e-4;
@@ -66,6 +67,7 @@ pub struct Experience {
     pub action: usize,
     pub reward: f32,
     pub next_state: [f32; INPUTS],
+    pub done: bool,
 }
 
 impl Experience {
@@ -108,9 +110,19 @@ impl NeuralNetwork {
             model
         };
 
+        let optimizer = AdamConfig::new().init();
+        let optimizer_path = path.with_extension("optim.bpk");
+        let optimizer = if exists && optimizer_path.exists() {
+            optimizer
+                .load(&optimizer_path)
+                .with_context(|| format!("failed to load optimizer {}", optimizer_path.display()))?
+        } else {
+            optimizer
+        };
+
         let network = Self {
             model,
-            optimizer: AdamConfig::new().init(),
+            optimizer,
             device,
             path,
             experiences: Vec::new(),
@@ -142,7 +154,12 @@ impl NeuralNetwork {
             .predict_batch(&next_states)?
             .iter()
             .zip(batch)
-            .map(|(next, e)| e.reward + DISCOUNT * next.value)
+            .map(|(next, e)| {
+                if e.done {
+                    return e.reward;
+                }
+                e.reward + DISCOUNT * next.value
+            })
             .collect::<Vec<_>>();
 
         let device = self.device.clone().autodiff();
@@ -185,6 +202,15 @@ impl NeuralNetwork {
             .save_file(&temp)
             .with_context(|| format!("failed to save Burn model {}", temp.display()))?;
         std::fs::rename(&temp, &self.path)?;
+
+        let temp = self.path.with_extension("optim.tmp.bpk");
+        if temp.exists() {
+            std::fs::remove_file(&temp)?;
+        }
+        self.optimizer
+            .save(&temp)
+            .context("failed to save optimizer")?;
+        std::fs::rename(&temp, self.path.with_extension("optim.bpk"))?;
         Ok(())
     }
 
@@ -324,6 +350,7 @@ mod tests {
             action: ACTION_REST,
             reward: 5.0,
             next_state: [0.0; INPUTS],
+            done: false,
         };
         for _ in 0..10 {
             network
@@ -334,8 +361,19 @@ mod tests {
         assert!(after.probabilities[ACTION_REST] > before.probabilities[ACTION_REST]);
         assert!(after.value > before.value);
 
-        let loaded = NeuralNetwork::load_or_create(&path).unwrap();
+        let mut loaded = NeuralNetwork::load_or_create(&path).unwrap();
         assert_eq!(loaded.predict_batch(&[state]).unwrap().remove(0), after);
+
+        let batch = vec![experience; TRAIN_BATCH];
+        network.learn(batch.clone()).unwrap();
+        loaded.learn(batch).unwrap();
+        let expected = network.predict_batch(&[state]).unwrap().remove(0);
+        let actual = loaded.predict_batch(&[state]).unwrap().remove(0);
+        assert!((expected.value - actual.value).abs() < 1e-3);
+        for (expected, actual) in expected.probabilities.iter().zip(actual.probabilities) {
+            assert!((expected - actual).abs() < 1e-3);
+        }
+        std::fs::remove_file(path.with_extension("optim.bpk")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 }

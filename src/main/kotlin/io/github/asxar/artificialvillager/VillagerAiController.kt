@@ -5,13 +5,35 @@ import org.bukkit.entity.Villager
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
+import org.bukkit.event.entity.EntityDeathEvent
 import org.bukkit.event.entity.EntitySpawnEvent
+import org.bukkit.event.entity.EntityTransformEvent
 import org.bukkit.event.world.ChunkLoadEvent
 import org.bukkit.plugin.java.JavaPlugin
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class VillagerAiController(
     private val plugin: JavaPlugin
 ) : Listener {
+    private val deaths = ConcurrentHashMap.newKeySet<UUID>()
+
+    fun drainDeaths(): List<UUID> = deaths.toList().also { deaths.removeAll(it.toSet()) }
+
+    fun restoreDeaths(ids: List<UUID>) {
+        deaths.addAll(ids)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onEntityDeath(event: EntityDeathEvent) {
+        if (event.entity is Villager) deaths.add(event.entity.uniqueId)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onEntityTransform(event: EntityTransformEvent) {
+        if (event.entity is Villager) deaths.add(event.entity.uniqueId)
+    }
+
     fun disableVanillaGoals(villager: Villager) {
         if (!plugin.config.getBoolean("villagers.disable-vanilla-goals", true)) return
         if (!villager.isValid || villager.isDead) return

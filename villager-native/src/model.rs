@@ -1,17 +1,18 @@
 use crate::neural::{
-    ACTION_EAT, ACTION_GATHER_FOOD, ACTION_REST, ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS,
-    INPUTS, NeuralNetwork,
+    ACTION_EAT, ACTION_GATHER_FOOD, ACTION_REST, ACTION_RETREAT, ACTION_SEEK_LIGHT,
+    ACTION_SOCIALIZE, ACTIONS, INPUTS, NeuralNetwork,
 };
 use crate::rollout::RolloutBuffer;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 const DARK_LIGHT_THRESHOLD: u8 = 3;
 const MINIMUM_LIGHT_GAIN: u8 = 2;
 const MINIMUM_SHELTER_SCORE: f64 = 8.0;
+const SOCIAL_DISTANCE: f64 = 2.5;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +52,14 @@ pub struct Observation {
     pub food_source_dz: f64,
     #[serde(default)]
     pub food_source_distance: f64,
+    #[serde(default)]
+    pub villager_available: bool,
+    #[serde(default)]
+    pub villager_dx: f64,
+    #[serde(default)]
+    pub villager_dz: f64,
+    #[serde(default)]
+    pub villager_distance: f64,
     #[serde(default)]
     pub needs: Needs,
     #[serde(default)]
@@ -107,6 +116,8 @@ pub struct EngineRequest {
     pub kind: String,
     #[serde(default)]
     pub villagers: Vec<Observation>,
+    #[serde(default)]
+    pub deaths: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,7 +165,11 @@ impl SharedPolicy {
         }
     }
 
-    pub fn decide_batch(&mut self, observations: &[Observation]) -> Result<Vec<Decision>> {
+    pub fn decide_batch(
+        &mut self,
+        observations: &[Observation],
+        deaths: &[String],
+    ) -> Result<Vec<Decision>> {
         ensure!(
             observations.len() <= 256,
             "decision batch exceeds maximum size of 256 villagers"
@@ -173,7 +188,9 @@ impl SharedPolicy {
                 decision
             })
             .collect();
-        let experiences = self.rollout.record(observations, &inputs, &decisions);
+        let experiences = self
+            .rollout
+            .record(observations, &inputs, &decisions, deaths);
         if let Err(error) = self.network.learn(experiences) {
             warn!(%error, "failed to train policy");
         }
@@ -296,6 +313,33 @@ impl SharedPolicy {
                         false,
                     )
                 }
+                ACTION_SOCIALIZE
+                    if observation.villager_available
+                        && observation.villager_distance > SOCIAL_DISTANCE =>
+                {
+                    let length = (observation.villager_dx.powi(2)
+                        + observation.villager_dz.powi(2))
+                    .sqrt()
+                    .max(0.001);
+                    (
+                        "socialize",
+                        observation.villager_dx / length,
+                        observation.villager_dz / length,
+                        "neural policy selected socialize".to_string(),
+                        false,
+                        observation.villager_distance - SOCIAL_DISTANCE + 1.0,
+                        false,
+                    )
+                }
+                ACTION_SOCIALIZE => (
+                    "observe",
+                    0.0,
+                    0.0,
+                    "neural socialize proposal rejected: no distant villager".to_string(),
+                    false,
+                    0.0,
+                    false,
+                ),
                 ACTION_EAT => (
                     "observe",
                     0.0,
@@ -430,6 +474,13 @@ fn encode(observation: &Observation) -> [f32; INPUTS] {
         },
         observation.food_source_dx.clamp(-16.0, 16.0) as f32 / 16.0,
         observation.food_source_dz.clamp(-16.0, 16.0) as f32 / 16.0,
+        if observation.villager_available {
+            1.0
+        } else {
+            0.0
+        },
+        observation.villager_dx.clamp(-16.0, 16.0) as f32 / 16.0,
+        observation.villager_dz.clamp(-16.0, 16.0) as f32 / 16.0,
     ]
 }
 
@@ -490,6 +541,10 @@ mod tests {
             food_source_dx: 0.0,
             food_source_dz: 0.0,
             food_source_distance: 0.0,
+            villager_available: false,
+            villager_dx: 0.0,
+            villager_dz: 0.0,
+            villager_distance: 0.0,
             needs: Needs::default(),
             personality: Personality::default(),
         }
@@ -505,18 +560,18 @@ mod tests {
 
     #[test]
     fn sampling_uses_the_full_distribution() {
-        let probabilities = [0.1, 0.2, 0.3, 0.1, 0.2, 0.1];
+        let probabilities = [0.1, 0.2, 0.3, 0.1, 0.1, 0.1, 0.1];
         assert_eq!(sample_action(&probabilities, 0.05), 0);
         assert_eq!(sample_action(&probabilities, 0.25), 1);
         assert_eq!(sample_action(&probabilities, 0.55), 2);
-        assert_eq!(sample_action(&probabilities, 0.95), 5);
+        assert_eq!(sample_action(&probabilities, 0.95), 6);
     }
 
     #[test]
     fn batch_inference_returns_one_decision_per_villager() {
         let mut policy = policy("batch");
         let observations = vec![observation(), observation()];
-        let decisions = policy.decide_batch(&observations).unwrap();
+        let decisions = policy.decide_batch(&observations, &[]).unwrap();
 
         assert_eq!(decisions.len(), observations.len());
         assert_eq!(decisions[0].id, observations[0].id);
@@ -530,7 +585,7 @@ mod tests {
         sample.nearby_hostiles = 1;
         sample.threat_dx = -1.0;
 
-        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 2);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], 2);
 
         assert_eq!(decision.action, "retreat");
         assert_eq!((decision.dx, decision.dz), (-1.0, 0.0));
@@ -547,7 +602,7 @@ mod tests {
         sample.shelter_score = 14.0;
         sample.shelter_is_home = true;
 
-        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 2);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], 2);
 
         assert!(decision.shelter_target);
         assert!(decision.home_target);
@@ -563,7 +618,7 @@ mod tests {
         sample.needs.hunger = Some(0.9);
         assert_eq!(
             policy
-                .resolve(&sample, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0], 3)
+                .resolve(&sample, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 3)
                 .action,
             "eat"
         );
@@ -577,7 +632,7 @@ mod tests {
         sample.food_source_available = true;
         sample.food_source_dx = 3.0;
         sample.food_source_distance = 3.0;
-        let decision = policy.resolve(&sample, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 5);
+        let decision = policy.resolve(&sample, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], 5);
         assert_eq!(decision.action, "gather_food");
         assert!(decision.food_target);
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
@@ -588,8 +643,37 @@ mod tests {
         let policy = policy("observe");
         let mut sample = observation();
         sample.food_available = true;
-        let decision = policy.resolve(&sample, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0);
+        let decision = policy.resolve(&sample, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0);
         assert_eq!(decision.action, "observe");
+    }
+
+    #[test]
+    fn socialize_moves_toward_a_distant_villager() {
+        let policy = policy("socialize");
+        let mut sample = observation();
+        sample.villager_available = true;
+        sample.villager_dx = -8.0;
+        sample.villager_distance = 8.0;
+        let decision = policy.resolve(
+            &sample,
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            ACTION_SOCIALIZE,
+        );
+        assert_eq!(decision.action, "socialize");
+        assert_eq!((decision.dx, decision.dz), (-1.0, 0.0));
+    }
+
+    #[test]
+    fn death_ends_the_pending_decision() {
+        let mut policy = policy("death");
+        let sample = observation();
+        policy
+            .decide_batch(std::slice::from_ref(&sample), &[])
+            .unwrap();
+        let decisions = policy
+            .decide_batch(&[], std::slice::from_ref(&sample.id))
+            .unwrap();
+        assert!(decisions.is_empty());
     }
 
     #[test]
@@ -599,7 +683,7 @@ mod tests {
         sample.needs.energy = Some(0.9);
         assert_eq!(
             policy
-                .resolve(&sample, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0], 4)
+                .resolve(&sample, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], 4)
                 .action,
             "rest"
         );
@@ -611,7 +695,7 @@ mod tests {
         sample.needs.safety = Some(0.75);
         let encoded = encode(&sample);
 
-        assert_eq!(encoded.len(), 38);
+        assert_eq!(encoded.len(), 41);
         assert_eq!(encoded[0], 2.0 / 15.0);
         assert_eq!(encoded[14], 0.0);
         assert_eq!(encoded[15], 0.0);
