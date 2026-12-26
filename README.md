@@ -19,7 +19,7 @@ This repository is at the Phase 1 foundation stage.
 - The model is persisted as a Burnpack checkpoint and loaded on engine startup.
 - Bukkit world access and movement remain on the main thread.
 
-The engine trains the whole shared network online with a one-step advantage actor-critic (Adam, batches of at least 32 transitions) and saves the checkpoint after every update. Hunger, energy, safety, social, wealth, and comfort are deficit values where lower is better. Personality values are stable per-villager parameters, not learned traits.
+The engine trains the whole shared network online with a one-step advantage actor-critic (Adam, batches of at least 32 transitions) and saves the checkpoint after every update. Each update appends one line of training metrics next to the checkpoint (`*.metrics.jsonl`). Set `AV_LIGHT_REWARD=delta` to reward changes in light instead of the default light threshold. Hunger, energy, safety, social, wealth, and comfort are deficit values where lower is better. Personality values are stable per-villager parameters, not learned traits.
 
 ## Requirements
 

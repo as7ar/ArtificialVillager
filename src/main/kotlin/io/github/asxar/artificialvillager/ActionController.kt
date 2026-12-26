@@ -75,7 +75,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         } else {
             villager.world.getHighestBlockYAt(destination) + 1.0
         }
-        if (!isSafeDestination(villager, destination)) {
+        if (!isSafeDestination(villager, destination, decision.action == "retreat")) {
             plugin.logger.fine("Rejected unsafe destination for villager ${decision.id}: ${destination.blockX}, ${destination.blockY}, ${destination.blockZ}")
             return
         }
@@ -115,11 +115,11 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         return feet.lightLevel >= 8 && roof.type.isSolid && floor.type.isSolid && walls >= 2 && !hostileNearby
     }
 
-    private fun isSafeDestination(villager: Villager, destination: Location): Boolean {
+    private fun isSafeDestination(villager: Villager, destination: Location, fleeing: Boolean): Boolean {
         if (destination.world != villager.world) return false
         if (destination.block.isLiquid || !destination.block.isPassable) return false
         if (!destination.clone().add(0.0, 1.0, 0.0).block.isPassable) return false
-        if (destination.block.lightLevel <= 3) return false
+        if (!fleeing && destination.block.lightLevel <= 3) return false
         return true
     }
 }
