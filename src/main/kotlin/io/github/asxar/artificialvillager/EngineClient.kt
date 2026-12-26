@@ -34,13 +34,14 @@ class EngineClient(
     fun decide(
         observations: List<VillagerObservation>,
         deaths: List<UUID>,
+        failures: List<UUID>,
         onFailure: () -> Unit,
         callback: (List<VillagerDecision>) -> Unit
     ) {
         if (closed) return
 
         executor.execute {
-            val decisions = runCatching { request(buildDecisionRequest(observations, deaths)) }
+            val decisions = runCatching { request(buildDecisionRequest(observations, deaths, failures)) }
                 .onFailure {
                     val failure = it.message ?: it.javaClass.simpleName
                     if (engineAvailable || lastFailure != failure) {
@@ -66,12 +67,14 @@ class EngineClient(
 
     private fun buildDecisionRequest(
         observations: List<VillagerObservation>,
-        deaths: List<UUID>
+        deaths: List<UUID>,
+        failures: List<UUID>
     ) = JsonObject().apply {
         addProperty("type", "decide")
-        addProperty("protocolVersion", 5)
+        addProperty("protocolVersion", 6)
         add("villagers", gson.toJsonTree(observations))
         add("deaths", gson.toJsonTree(deaths.map(UUID::toString)))
+        add("failures", gson.toJsonTree(failures.map(UUID::toString)))
     }
 
     private fun request(payload: JsonObject): List<VillagerDecision> {
@@ -88,7 +91,7 @@ class EngineClient(
 
             val response = reader.readLine() ?: error("Engine closed the connection without a response")
             val root = gson.fromJson(response, JsonObject::class.java)
-            if (root.get("protocolVersion")?.asInt != 5) {
+            if (root.get("protocolVersion")?.asInt != 6) {
                 error("Unsupported engine protocol version: ${root.get("protocolVersion")?.asString ?: "missing"}")
             }
             if (root.get("type") != null && root.get("type").asString == "decisions") {

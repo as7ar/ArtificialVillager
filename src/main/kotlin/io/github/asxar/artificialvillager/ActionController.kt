@@ -12,6 +12,14 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
     private val lastActions = mutableMapOf<UUID, String>()
     private val pendingShelters = mutableMapOf<UUID, Location>()
 
+    private val failures = mutableSetOf<UUID>()
+
+    fun drainFailures(): List<UUID> = failures.toList().also { failures.clear() }
+
+    fun restoreFailures(ids: List<UUID>) {
+        failures.addAll(ids)
+    }
+
     fun apply(decision: VillagerDecision) {
         check(Bukkit.isPrimaryThread()) { "Villager actions must run on the server thread" }
 
@@ -38,7 +46,7 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
 
         when (decision.action) {
             "eat" -> {
-                if (!needsManager.eat(villager)) plugin.logger.fine("Villager ${decision.id} has no food to eat.")
+                if (!needsManager.eat(villager)) failures.add(decision.id)
                 return
             }
             "rest" -> {
@@ -61,7 +69,10 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         val dx = decision.dx.coerceIn(-1.0, 1.0)
         val dz = decision.dz.coerceIn(-1.0, 1.0)
         val length = sqrt(dx * dx + dz * dz)
-        if (length < 0.1) return
+        if (length < 0.1) {
+            failures.add(decision.id)
+            return
+        }
 
         val socializing = decision.action == "socialize"
         val travelDistance = if (decision.shelterTarget || decision.foodTarget || socializing) {
@@ -77,11 +88,15 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         }
         if (!isSafeDestination(villager, destination, decision.action == "retreat")) {
             plugin.logger.fine("Rejected unsafe destination for villager ${decision.id}: ${destination.blockX}, ${destination.blockY}, ${destination.blockZ}")
+            failures.add(decision.id)
             return
         }
 
+        if (!villager.pathfinder.moveTo(destination, speed)) {
+            failures.add(decision.id)
+            return
+        }
         if (decision.shelterTarget) pendingShelters[decision.id] = destination.clone()
-        villager.pathfinder.moveTo(destination, speed)
         plugin.logger.fine(
             "Moving villager ${decision.id} toward " +
                 "${destination.world?.name} (${destination.blockX}, ${destination.blockY}, ${destination.blockZ})" +

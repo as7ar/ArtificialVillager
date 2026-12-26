@@ -13,6 +13,7 @@ use std::{
 use tracing::warn;
 
 const DEATH_REWARD: f32 = -5.0;
+const FAILURE_PENALTY: f32 = 0.25;
 
 struct Pending {
     state: [f32; INPUTS],
@@ -28,6 +29,7 @@ struct Pending {
     hostiles: usize,
     food: bool,
     light: u8,
+    failed: bool,
     at: Instant,
 }
 
@@ -73,12 +75,18 @@ impl RolloutBuffer {
         inputs: &[[f32; INPUTS]],
         decisions: &[Decision],
         deaths: &[String],
+        failures: &[String],
     ) -> Vec<Experience> {
         let now = Instant::now();
         self.pending
             .retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
         let mut lines = Vec::new();
         let mut updates = Vec::new();
+        for id in failures {
+            if let Some(previous) = self.pending.get_mut(id) {
+                previous.failed = true;
+            }
+        }
         for id in deaths {
             let Some(previous) = self.pending.remove(id) else {
                 continue;
@@ -90,6 +98,7 @@ impl RolloutBuffer {
                 reward: DEATH_REWARD,
                 next_state,
                 done: true,
+                failed: previous.failed,
             });
             let transition = Transition {
                 id,
@@ -108,13 +117,19 @@ impl RolloutBuffer {
         }
         for ((obs, state), decision) in observations.iter().zip(inputs).zip(decisions) {
             if let Some(previous) = self.pending.remove(&obs.id) {
-                let reward = reward(&previous, obs, self.light_delta);
+                let penalty = if previous.failed {
+                    FAILURE_PENALTY
+                } else {
+                    0.0
+                };
+                let reward = reward(&previous, obs, self.light_delta) - penalty;
                 updates.push(Experience {
                     state: previous.state,
                     action: previous.action,
                     reward,
                     next_state: *state,
                     done: false,
+                    failed: previous.failed,
                 });
                 let transition = Transition {
                     id: &obs.id,
@@ -147,6 +162,7 @@ impl RolloutBuffer {
                     hostiles: obs.nearby_hostiles,
                     food: obs.food_available,
                     light: obs.current_light,
+                    failed: false,
                     at: now,
                 },
             );
@@ -210,11 +226,55 @@ fn light_reward(light: u8) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEATH_REWARD, RolloutBuffer, light_change_reward, light_reward};
+    use super::{DEATH_REWARD, FAILURE_PENALTY, RolloutBuffer, light_change_reward, light_reward};
     use crate::{
         model::{Decision, Observation},
         neural::INPUTS,
     };
+
+    #[test]
+    fn failed_execution_is_penalized() {
+        let observation: Observation = serde_json::from_value(serde_json::json!({
+            "id": "villager", "world": "world", "x": 0.0, "y": 64.0, "z": 0.0,
+            "health": 20.0, "currentLight": 8, "northLight": 8, "eastLight": 8,
+            "southLight": 8, "westLight": 8, "nearbyHostiles": 0,
+            "threatDx": 0.0, "threatDz": 0.0, "isNight": false
+        }))
+        .unwrap();
+        let decision = Decision {
+            id: "villager".into(),
+            action: "observe".into(),
+            confidence: 1.0,
+            action_index: 0,
+            log_probability: 0.0,
+            value_estimate: 0.0,
+            dx: 0.0,
+            dz: 0.0,
+            reason: String::new(),
+            shelter_target: false,
+            target_distance: 0.0,
+            home_target: false,
+            food_target: false,
+        };
+        let mut buffer = RolloutBuffer {
+            pending: Default::default(),
+            path: std::env::temp_dir()
+                .join(format!("rollout-failure-{}.jsonl", std::process::id())),
+            light_delta: false,
+        };
+        let failures = ["villager".to_string()];
+        let inputs = [[0.0; INPUTS]];
+        let observations = [observation];
+        let decisions = [decision];
+        buffer.record(&observations, &inputs, &decisions, &[], &[]);
+        let succeeded = buffer.record(&observations, &inputs, &decisions, &[], &[]);
+        let failed = buffer.record(&observations, &inputs, &decisions, &[], &failures);
+
+        assert!(!succeeded[0].failed);
+        assert!(failed[0].failed);
+        assert_eq!(failed[0].reward, succeeded[0].reward - FAILURE_PENALTY);
+        std::fs::remove_file(buffer.path).unwrap();
+    }
 
     #[test]
     fn death_produces_one_terminal_experience() {
@@ -246,13 +306,13 @@ mod tests {
             light_delta: false,
         };
         let deaths = ["villager".to_string()];
-        buffer.record(&[observation], &[[0.0; INPUTS]], &[decision], &[]);
+        buffer.record(&[observation], &[[0.0; INPUTS]], &[decision], &[], &[]);
 
-        let experiences = buffer.record(&[], &[], &[], &deaths);
+        let experiences = buffer.record(&[], &[], &[], &deaths, &[]);
         assert_eq!(experiences.len(), 1);
         assert!(experiences[0].done);
         assert_eq!(experiences[0].reward, DEATH_REWARD);
-        assert!(buffer.record(&[], &[], &[], &deaths).is_empty());
+        assert!(buffer.record(&[], &[], &[], &deaths, &[]).is_empty());
         std::fs::remove_file(buffer.path).unwrap();
     }
 
