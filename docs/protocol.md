@@ -24,6 +24,6 @@ The resolver validates whether a proposed action is currently executable and der
 
 ## Model
 
-Burn evaluates a shared 41-64-32 network with a seven-logit actor head and a scalar critic head on the CPU. The checkpoint uses Burnpack format and defaults to `models/villager-v6.bpk`.
+Burn evaluates a shared 42-64-32 network with a seven-logit actor head and a scalar critic head on the CPU. The checkpoint uses Burnpack format and defaults to `models/villager-v7.bpk`.
 
 The engine collects rewards between consecutive observations and updates the network online with actor-critic training.
