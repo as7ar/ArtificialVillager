@@ -49,12 +49,11 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
                 needsManager.stopResting(villager)
                 if (needsManager.harvestFoodNearby(villager)) return
             }
-            "retreat", "seek_light", "explore" -> needsManager.stopResting(villager)
-            else -> return
-        }
-        if (decision.action !in setOf("retreat", "eat", "rest", "gather_food") && decision.confidence < 0.2) {
-            plugin.logger.fine("Ignored low-confidence decision for villager ${decision.id}: ${decision.confidence}")
-            return
+            "retreat", "seek_light", "socialize" -> needsManager.stopResting(villager)
+            else -> {
+                needsManager.stopResting(villager)
+                return
+            }
         }
 
         val radius = plugin.config.getDouble("simulation.movement-radius", 8.0).coerceIn(2.0, 16.0)
@@ -64,13 +63,14 @@ class ActionController(private val plugin: JavaPlugin, private val needsManager:
         val length = sqrt(dx * dx + dz * dz)
         if (length < 0.1) return
 
-        val travelDistance = if (decision.shelterTarget || decision.foodTarget) {
+        val socializing = decision.action == "socialize"
+        val travelDistance = if (decision.shelterTarget || decision.foodTarget || socializing) {
             minOf(radius, decision.targetDistance.coerceAtLeast(1.0))
         } else {
             radius
         }
         val destination = villager.location.clone().add(dx / length * travelDistance, 0.0, dz / length * travelDistance)
-        destination.y = if (decision.homeTarget || decision.foodTarget) {
+        destination.y = if (decision.homeTarget || decision.foodTarget || socializing) {
             location.y
         } else {
             villager.world.getHighestBlockYAt(destination) + 1.0

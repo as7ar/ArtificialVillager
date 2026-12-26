@@ -18,11 +18,19 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
         "industrious", "curious", "generous", "greedy"
     ).associateWith { NamespacedKey(plugin, "personality.$it") }
 
+    private var cursor = 0
+
     fun collect(worlds: List<World>, limit: Int): List<VillagerObservation> {
-        return worlds.asSequence()
-            .flatMap { it.getEntitiesByClass(Villager::class.java).asSequence() }
+        val villagers = worlds
+            .flatMap { it.getEntitiesByClass(Villager::class.java) }
             .filter { it.isValid && !it.isDead }
-            .take(limit)
+            .sortedBy { it.uniqueId }
+        if (villagers.isEmpty()) return emptyList()
+
+        val start = cursor % villagers.size
+        cursor = (start + limit) % villagers.size
+
+        return List(minOf(limit, villagers.size)) { villagers[(start + it) % villagers.size] }
             .map { villager ->
                 val location = villager.location
                 val world = villager.world
@@ -49,8 +57,11 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
                     if (hostiles.isNotEmpty()) 1.0f else 0.0f,
                     ((4 - world.getBlockAt(x, y, z).lightLevel).coerceAtLeast(0) / 4.0).toFloat()
                 ).coerceIn(0f, 1f)
-                val nearbyVillagers = world.getNearbyEntities(location, 8.0, 4.0, 8.0)
-                    .count { it is Villager && it.uniqueId != villager.uniqueId }
+                val others = world.getNearbyEntities(location, 16.0, 4.0, 16.0)
+                    .filterIsInstance<Villager>()
+                    .filter { it.uniqueId != villager.uniqueId }
+                val nearbyVillagers = others.count { it.location.distanceSquared(location) <= 64.0 }
+                val companion = others.minByOrNull { it.location.distanceSquared(location) }?.location
                 val needs = needsManager.update(villager, nearbyVillagers, safety, hostiles.isNotEmpty())
 
                 VillagerObservation(
@@ -79,11 +90,14 @@ class VillagerObserver(private val plugin: JavaPlugin, private val needsManager:
                     foodSourceDx = foodSource?.dx ?: 0.0,
                     foodSourceDz = foodSource?.dz ?: 0.0,
                     foodSourceDistance = foodSource?.distance ?: 0.0,
+                    villagerAvailable = companion != null,
+                    villagerDx = companion?.let { it.x - location.x } ?: 0.0,
+                    villagerDz = companion?.let { it.z - location.z } ?: 0.0,
+                    villagerDistance = companion?.distance(location) ?: 0.0,
                     needs = needs,
                     personality = loadPersonality(villager)
                 )
             }
-            .toList()
     }
 
     private fun loadPersonality(villager: Villager): VillagerPersonality {

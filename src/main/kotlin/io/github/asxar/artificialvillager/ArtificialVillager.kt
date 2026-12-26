@@ -53,10 +53,15 @@ class ArtificialVillager : JavaPlugin() {
 
         val batchSize = config.getInt("simulation.max-villagers-per-batch", 64).coerceIn(1, 256)
         val observations = observer.collect(server.worlds, batchSize)
-        if (observations.isEmpty()) return
+        val deaths = villagerAiController.drainDeaths()
+        if (observations.isEmpty() && deaths.isEmpty()) return
 
         val observationsById = observations.associateBy { it.id }
-        engineClient.decide(observations) { decisions ->
+        engineClient.decide(
+            observations,
+            deaths,
+            onFailure = { villagerAiController.restoreDeaths(deaths) }
+        ) { decisions ->
             if (!running.get()) return@decide
             decisions.forEach { decision ->
                 observationsById[decision.id]?.let { debugOverlay.update(it, decision) }

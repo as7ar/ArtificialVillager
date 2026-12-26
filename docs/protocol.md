@@ -1,6 +1,6 @@
-# Neural inference protocol v4
+# Neural inference protocol v5
 
-Protocol version: `4`. Every request and response includes the numeric `protocolVersion` field. The engine rejects unsupported versions, and the plugin rejects mismatched versions.
+Protocol version: `5`. Every request and response includes the numeric `protocolVersion` field. The engine rejects unsupported versions, and the plugin rejects mismatched versions.
 
 Transport: TCP on localhost by default. Encoding: UTF-8 JSON Lines. One request line receives one response line. The plugin opens a short-lived connection per observation batch.
 
@@ -10,9 +10,13 @@ Each observation contains villager identity and position, health, day/night stat
 
 Nullable needs are paired with availability flags in the model input so unknown values are not confused with zero.
 
+The request also carries `deaths`, the UUIDs of villagers that died or transformed since the last request. Their pending decision ends the episode with a reward of -5.
+
+Observations include the direction and distance of the nearest villager within 16 blocks for `socialize`.
+
 ## Decision response
 
-The engine samples one proposal per villager from the policy distribution: `observe`, `seek_light`, `retreat`, `eat`, `rest`, or `gather_food`.
+The engine samples one proposal per villager from the policy distribution: `observe`, `seek_light`, `retreat`, `eat`, `rest`, `gather_food`, or `socialize`.
 
 Each decision includes `actionIndex`, `logProbability`, and `valueEstimate`. These describe the sampled proposal before execution validation. If the proposal is rejected, the executed action can be `observe` while the original index and log probability remain unchanged.
 
@@ -20,6 +24,6 @@ The resolver validates whether a proposed action is currently executable and der
 
 ## Model
 
-Burn evaluates a shared 38-64-32 network with a six-logit actor head and a scalar critic head on the CPU. The checkpoint uses Burnpack format and defaults to `models/villager-v5.bpk`.
+Burn evaluates a shared 41-64-32 network with a seven-logit actor head and a scalar critic head on the CPU. The checkpoint uses Burnpack format and defaults to `models/villager-v6.bpk`.
 
-The model is initialized but untrained. Sampling and value estimates are available, but reward collection, rollout storage, backpropagation, and weight updates are not yet active.
+The engine collects rewards between consecutive observations and updates the network online with actor-critic training.

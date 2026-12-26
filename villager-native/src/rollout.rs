@@ -1,6 +1,6 @@
 use crate::{
     model::{Decision, Observation},
-    neural::INPUTS,
+    neural::{Experience, INPUTS},
 };
 use serde::Serialize;
 use std::{
@@ -12,6 +12,8 @@ use std::{
 };
 use tracing::warn;
 
+const DEATH_REWARD: f32 = -5.0;
+
 struct Pending {
     state: [f32; INPUTS],
     action: usize,
@@ -20,6 +22,9 @@ struct Pending {
     health: f64,
     hunger: Option<f32>,
     energy: Option<f32>,
+    social: Option<f32>,
+    wealth: Option<f32>,
+    comfort: Option<f32>,
     hostiles: usize,
     food: bool,
     at: Instant,
@@ -35,11 +40,18 @@ struct Transition<'a> {
     value: f32,
     reward: f32,
     next_state: &'a [f32],
+    done: bool,
 }
 
 pub struct RolloutBuffer {
     pending: HashMap<String, Pending>,
     path: PathBuf,
+}
+
+impl Default for RolloutBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RolloutBuffer {
@@ -57,15 +69,50 @@ impl RolloutBuffer {
         observations: &[Observation],
         inputs: &[[f32; INPUTS]],
         decisions: &[Decision],
-    ) -> Vec<([f32; INPUTS], usize, f32)> {
+        deaths: &[String],
+    ) -> Vec<Experience> {
         let now = Instant::now();
-        self.pending.retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
+        self.pending
+            .retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
         let mut lines = Vec::new();
         let mut updates = Vec::new();
+        for id in deaths {
+            let Some(previous) = self.pending.remove(id) else {
+                continue;
+            };
+            let next_state = [0.0; INPUTS];
+            updates.push(Experience {
+                state: previous.state,
+                action: previous.action,
+                reward: DEATH_REWARD,
+                next_state,
+                done: true,
+            });
+            let transition = Transition {
+                id,
+                state: &previous.state,
+                action: previous.action,
+                log_probability: previous.log_probability,
+                value: previous.value,
+                reward: DEATH_REWARD,
+                next_state: &next_state,
+                done: true,
+            };
+            if let Ok(mut line) = serde_json::to_vec(&transition) {
+                line.push(b'\n');
+                lines.extend(line);
+            }
+        }
         for ((obs, state), decision) in observations.iter().zip(inputs).zip(decisions) {
             if let Some(previous) = self.pending.remove(&obs.id) {
                 let reward = reward(&previous, obs);
-                updates.push((previous.state, previous.action, reward));
+                updates.push(Experience {
+                    state: previous.state,
+                    action: previous.action,
+                    reward,
+                    next_state: *state,
+                    done: false,
+                });
                 let transition = Transition {
                     id: &obs.id,
                     state: &previous.state,
@@ -74,24 +121,31 @@ impl RolloutBuffer {
                     value: previous.value,
                     reward,
                     next_state: state,
+                    done: false,
                 };
                 if let Ok(mut line) = serde_json::to_vec(&transition) {
                     line.push(b'\n');
                     lines.extend(line);
                 }
             }
-            self.pending.insert(obs.id.clone(), Pending {
-                state: *state,
-                action: decision.action_index,
-                log_probability: decision.log_probability,
-                value: decision.value_estimate,
-                health: obs.health,
-                hunger: obs.needs.hunger,
-                energy: obs.needs.energy,
-                hostiles: obs.nearby_hostiles,
-                food: obs.food_available,
-                at: now,
-            });
+            self.pending.insert(
+                obs.id.clone(),
+                Pending {
+                    state: *state,
+                    action: decision.action_index,
+                    log_probability: decision.log_probability,
+                    value: decision.value_estimate,
+                    health: obs.health,
+                    hunger: obs.needs.hunger,
+                    energy: obs.needs.energy,
+                    social: obs.needs.social,
+                    wealth: obs.needs.wealth,
+                    comfort: obs.needs.comfort,
+                    hostiles: obs.nearby_hostiles,
+                    food: obs.food_available,
+                    at: now,
+                },
+            );
         }
         if lines.is_empty() {
             return updates;
@@ -115,14 +169,11 @@ impl RolloutBuffer {
 
 fn reward(previous: &Pending, current: &Observation) -> f32 {
     let health = ((current.health - previous.health) / 20.0).clamp(-1.0, 1.0) as f32;
-    let hunger = previous
-        .hunger
-        .zip(current.needs.hunger)
-        .map_or(0.0, |(before, after)| before - after);
-    let energy = previous
-        .energy
-        .zip(current.needs.energy)
-        .map_or(0.0, |(before, after)| before - after);
+    let hunger = relief(previous.hunger, current.needs.hunger);
+    let energy = relief(previous.energy, current.needs.energy);
+    let social = relief(previous.social, current.needs.social);
+    let wealth = relief(previous.wealth, current.needs.wealth);
+    let comfort = relief(previous.comfort, current.needs.comfort);
     let threat = (previous.hostiles as f32 - current.nearby_hostiles as f32).clamp(-1.0, 1.0);
     let light = light_reward(current.current_light);
     let food = if !previous.food && current.food_available {
@@ -130,8 +181,15 @@ fn reward(previous: &Pending, current: &Observation) -> f32 {
     } else {
         0.0
     };
-    (health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light + food)
-        .clamp(-5.0, 5.0)
+    let survival = health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light + food;
+    let wellbeing = social * 0.5 + wealth * 0.5 + comfort * 0.5;
+    (survival + wellbeing).clamp(-5.0, 5.0)
+}
+
+fn relief(before: Option<f32>, after: Option<f32>) -> f32 {
+    before
+        .zip(after)
+        .map_or(0.0, |(before, after)| before - after)
 }
 
 fn light_reward(light: u8) -> f32 {
@@ -140,7 +198,50 @@ fn light_reward(light: u8) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::light_reward;
+    use super::{DEATH_REWARD, RolloutBuffer, light_reward};
+    use crate::{
+        model::{Decision, Observation},
+        neural::INPUTS,
+    };
+
+    #[test]
+    fn death_produces_one_terminal_experience() {
+        let observation: Observation = serde_json::from_value(serde_json::json!({
+            "id": "villager", "world": "world", "x": 0.0, "y": 64.0, "z": 0.0,
+            "health": 20.0, "currentLight": 8, "northLight": 8, "eastLight": 8,
+            "southLight": 8, "westLight": 8, "nearbyHostiles": 0,
+            "threatDx": 0.0, "threatDz": 0.0, "isNight": false
+        }))
+        .unwrap();
+        let decision = Decision {
+            id: "villager".into(),
+            action: "observe".into(),
+            confidence: 1.0,
+            action_index: 0,
+            log_probability: 0.0,
+            value_estimate: 0.0,
+            dx: 0.0,
+            dz: 0.0,
+            reason: String::new(),
+            shelter_target: false,
+            target_distance: 0.0,
+            home_target: false,
+            food_target: false,
+        };
+        let mut buffer = RolloutBuffer {
+            pending: Default::default(),
+            path: std::env::temp_dir().join(format!("rollout-{}.jsonl", std::process::id())),
+        };
+        let deaths = ["villager".to_string()];
+        buffer.record(&[observation], &[[0.0; INPUTS]], &[decision], &[]);
+
+        let experiences = buffer.record(&[], &[], &[], &deaths);
+        assert_eq!(experiences.len(), 1);
+        assert!(experiences[0].done);
+        assert_eq!(experiences[0].reward, DEATH_REWARD);
+        assert!(buffer.record(&[], &[], &[], &deaths).is_empty());
+        std::fs::remove_file(buffer.path).unwrap();
+    }
 
     #[test]
     fn light_reward_uses_threshold() {

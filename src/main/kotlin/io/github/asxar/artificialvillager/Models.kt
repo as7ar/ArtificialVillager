@@ -48,6 +48,10 @@ data class VillagerObservation(
     val foodSourceDx: Double,
     val foodSourceDz: Double,
     val foodSourceDistance: Double,
+    val villagerAvailable: Boolean,
+    val villagerDx: Double,
+    val villagerDz: Double,
+    val villagerDistance: Double,
     val needs: VillagerNeeds,
     val personality: VillagerPersonality
 )
