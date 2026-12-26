@@ -44,7 +44,11 @@ Needs are deficit values where lower is better. Wealth is derived from the numbe
 
 ## Learning
 
-The reward for a decision is computed when the same villager is observed again within 60 seconds. Once at least 32 transitions are collected, the engine runs one advantage actor-critic update with a discount of 0.99 and an entropy bonus, then saves the checkpoint. Optimizer state is saved next to the checkpoint. A villager that dies or transforms ends its episode with a reward of -5. When there are more villagers than the batch limit, they are processed in rotation.
+The reward for a decision is computed when the same villager is observed again within 60 seconds. Once at least 32 transitions are collected, the engine runs one advantage actor-critic update with a discount of 0.99 and an entropy bonus, then saves the checkpoint. Optimizer state is saved next to the checkpoint.
+
+Each update appends a JSON line to `*.metrics.jsonl` with the transition and death counts, mean reward, mean light, per-action counts and mean rewards (in action index order), losses and entropy. Mean reward is not comparable between light reward modes; compare deaths and mean light instead.
+
+The minimum destination light level does not apply to retreat. A villager that dies or transforms ends its episode with a reward of -5. When there are more villagers than the batch limit, they are processed in rotation.
 
 ## Vanilla AI boundary
 

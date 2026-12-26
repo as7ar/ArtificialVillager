@@ -5,7 +5,12 @@ use burn::{
     optim::{AdamConfig, GradientsParams, ModuleOptimizer},
     tensor::{Device, Int, Tensor, TensorData, activation::log_softmax},
 };
-use std::path::{Path, PathBuf};
+use serde::Serialize;
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    path::{Path, PathBuf},
+};
 use tracing::{debug, warn};
 
 pub const INPUTS: usize = 41;
@@ -82,6 +87,20 @@ impl Experience {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Metrics {
+    transitions: usize,
+    deaths: usize,
+    mean_reward: f32,
+    mean_light: f32,
+    action_counts: [usize; ACTIONS],
+    action_mean_rewards: [f32; ACTIONS],
+    actor_loss: f32,
+    critic_loss: f32,
+    entropy: f32,
+}
+
 pub struct NeuralNetwork {
     model: VillagerMlp,
     optimizer: ModuleOptimizer,
@@ -141,14 +160,17 @@ impl NeuralNetwork {
         }
 
         let batch = std::mem::take(&mut self.experiences);
-        self.train(&batch)?;
+        let metrics = self.train(&batch)?;
+        if let Err(error) = self.append_metrics(&metrics) {
+            warn!(%error, "failed to save training metrics");
+        }
         if let Err(error) = self.save() {
             warn!(%error, "failed to save trained model");
         }
         Ok(())
     }
 
-    fn train(&mut self, batch: &[Experience]) -> Result<()> {
+    fn train(&mut self, batch: &[Experience]) -> Result<Metrics> {
         let next_states = batch.iter().map(|e| e.next_state).collect::<Vec<_>>();
         let targets = self
             .predict_batch(&next_states)?
@@ -182,6 +204,26 @@ impl NeuralNetwork {
             .sum_dim(1)
             .mean()
             .neg();
+        let mut action_counts = [0; ACTIONS];
+        let mut action_mean_rewards = [0.0; ACTIONS];
+        for experience in batch {
+            action_counts[experience.action] += 1;
+            action_mean_rewards[experience.action] += experience.reward;
+        }
+        for (reward, count) in action_mean_rewards.iter_mut().zip(action_counts) {
+            *reward /= count.max(1) as f32;
+        }
+        let metrics = Metrics {
+            transitions: size,
+            deaths: batch.iter().filter(|e| e.done).count(),
+            mean_reward: batch.iter().map(|e| e.reward).sum::<f32>() / size as f32,
+            mean_light: batch.iter().map(|e| e.state[0] * 15.0).sum::<f32>() / size as f32,
+            action_counts,
+            action_mean_rewards,
+            actor_loss: scalar(actor_loss.clone())?,
+            critic_loss: scalar(critic_loss.clone())?,
+            entropy: scalar(entropy.clone())?,
+        };
         let loss = actor_loss + critic_loss * VALUE_COEFFICIENT - entropy * ENTROPY_COEFFICIENT;
 
         let gradients = GradientsParams::from_grads(loss.backward(), &self.model);
@@ -189,6 +231,17 @@ impl NeuralNetwork {
             .optimizer
             .step(LEARNING_RATE, self.model.clone(), gradients);
         debug!(size, "trained actor-critic batch");
+        Ok(metrics)
+    }
+
+    fn append_metrics(&self, metrics: &Metrics) -> Result<()> {
+        let mut line = serde_json::to_vec(metrics)?;
+        line.push(b'\n');
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path.with_extension("metrics.jsonl"))?
+            .write_all(&line)?;
         Ok(())
     }
 
@@ -254,6 +307,11 @@ impl NeuralNetwork {
             })
             .collect()
     }
+}
+
+fn scalar<const D: usize>(tensor: Tensor<D>) -> Result<f32> {
+    let values = tensor.into_data().try_into_vec::<f32>()?;
+    values.first().copied().context("empty loss tensor")
 }
 
 fn softmax(logits: &[f32]) -> Result<[f32; ACTIONS]> {
@@ -373,6 +431,12 @@ mod tests {
         for (expected, actual) in expected.probabilities.iter().zip(actual.probabilities) {
             assert!((expected - actual).abs() < 1e-3);
         }
+        let metrics = std::fs::read_to_string(path.with_extension("metrics.jsonl")).unwrap();
+        let last: serde_json::Value =
+            serde_json::from_str(metrics.lines().last().unwrap()).unwrap();
+        assert_eq!(last["transitions"], TRAIN_BATCH);
+        assert_eq!(last["actionCounts"][ACTION_REST], TRAIN_BATCH);
+        std::fs::remove_file(path.with_extension("metrics.jsonl")).unwrap();
         std::fs::remove_file(path.with_extension("optim.bpk")).unwrap();
         std::fs::remove_file(path).unwrap();
     }

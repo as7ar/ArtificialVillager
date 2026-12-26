@@ -27,6 +27,7 @@ struct Pending {
     comfort: Option<f32>,
     hostiles: usize,
     food: bool,
+    light: u8,
     at: Instant,
 }
 
@@ -46,6 +47,7 @@ struct Transition<'a> {
 pub struct RolloutBuffer {
     pending: HashMap<String, Pending>,
     path: PathBuf,
+    light_delta: bool,
 }
 
 impl Default for RolloutBuffer {
@@ -61,6 +63,7 @@ impl RolloutBuffer {
             path: std::env::var_os("AV_ROLLOUT_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("data/rollout.jsonl")),
+            light_delta: std::env::var("AV_LIGHT_REWARD").is_ok_and(|mode| mode == "delta"),
         }
     }
 
@@ -105,7 +108,7 @@ impl RolloutBuffer {
         }
         for ((obs, state), decision) in observations.iter().zip(inputs).zip(decisions) {
             if let Some(previous) = self.pending.remove(&obs.id) {
-                let reward = reward(&previous, obs);
+                let reward = reward(&previous, obs, self.light_delta);
                 updates.push(Experience {
                     state: previous.state,
                     action: previous.action,
@@ -143,6 +146,7 @@ impl RolloutBuffer {
                     comfort: obs.needs.comfort,
                     hostiles: obs.nearby_hostiles,
                     food: obs.food_available,
+                    light: obs.current_light,
                     at: now,
                 },
             );
@@ -167,7 +171,7 @@ impl RolloutBuffer {
     }
 }
 
-fn reward(previous: &Pending, current: &Observation) -> f32 {
+fn reward(previous: &Pending, current: &Observation, light_delta: bool) -> f32 {
     let health = ((current.health - previous.health) / 20.0).clamp(-1.0, 1.0) as f32;
     let hunger = relief(previous.hunger, current.needs.hunger);
     let energy = relief(previous.energy, current.needs.energy);
@@ -175,7 +179,11 @@ fn reward(previous: &Pending, current: &Observation) -> f32 {
     let wealth = relief(previous.wealth, current.needs.wealth);
     let comfort = relief(previous.comfort, current.needs.comfort);
     let threat = (previous.hostiles as f32 - current.nearby_hostiles as f32).clamp(-1.0, 1.0);
-    let light = light_reward(current.current_light);
+    let light = if light_delta {
+        light_change_reward(previous.light, current.current_light)
+    } else {
+        light_reward(current.current_light)
+    };
     let food = if !previous.food && current.food_available {
         0.5
     } else {
@@ -184,6 +192,10 @@ fn reward(previous: &Pending, current: &Observation) -> f32 {
     let survival = health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light + food;
     let wellbeing = social * 0.5 + wealth * 0.5 + comfort * 0.5;
     (survival + wellbeing).clamp(-5.0, 5.0)
+}
+
+fn light_change_reward(before: u8, after: u8) -> f32 {
+    (after as f32 - before as f32) / 15.0
 }
 
 fn relief(before: Option<f32>, after: Option<f32>) -> f32 {
@@ -198,7 +210,7 @@ fn light_reward(light: u8) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEATH_REWARD, RolloutBuffer, light_reward};
+    use super::{DEATH_REWARD, RolloutBuffer, light_change_reward, light_reward};
     use crate::{
         model::{Decision, Observation},
         neural::INPUTS,
@@ -231,6 +243,7 @@ mod tests {
         let mut buffer = RolloutBuffer {
             pending: Default::default(),
             path: std::env::temp_dir().join(format!("rollout-{}.jsonl", std::process::id())),
+            light_delta: false,
         };
         let deaths = ["villager".to_string()];
         buffer.record(&[observation], &[[0.0; INPUTS]], &[decision], &[]);
@@ -241,6 +254,13 @@ mod tests {
         assert_eq!(experiences[0].reward, DEATH_REWARD);
         assert!(buffer.record(&[], &[], &[], &deaths).is_empty());
         std::fs::remove_file(buffer.path).unwrap();
+    }
+
+    #[test]
+    fn light_change_reward_follows_direction() {
+        assert!(light_change_reward(2, 12) > 0.0);
+        assert!(light_change_reward(12, 2) < 0.0);
+        assert_eq!(light_change_reward(7, 7), 0.0);
     }
 
     #[test]
