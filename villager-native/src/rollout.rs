@@ -1,6 +1,6 @@
 use crate::{
     model::{Decision, Observation},
-    neural::INPUTS,
+    neural::{Experience, INPUTS},
 };
 use serde::Serialize;
 use std::{
@@ -20,6 +20,9 @@ struct Pending {
     health: f64,
     hunger: Option<f32>,
     energy: Option<f32>,
+    social: Option<f32>,
+    wealth: Option<f32>,
+    comfort: Option<f32>,
     hostiles: usize,
     food: bool,
     at: Instant,
@@ -42,6 +45,12 @@ pub struct RolloutBuffer {
     path: PathBuf,
 }
 
+impl Default for RolloutBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RolloutBuffer {
     pub fn new() -> Self {
         Self {
@@ -57,15 +66,21 @@ impl RolloutBuffer {
         observations: &[Observation],
         inputs: &[[f32; INPUTS]],
         decisions: &[Decision],
-    ) -> Vec<([f32; INPUTS], usize, f32)> {
+    ) -> Vec<Experience> {
         let now = Instant::now();
-        self.pending.retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
+        self.pending
+            .retain(|_, p| now.duration_since(p.at) < Duration::from_secs(60));
         let mut lines = Vec::new();
         let mut updates = Vec::new();
         for ((obs, state), decision) in observations.iter().zip(inputs).zip(decisions) {
             if let Some(previous) = self.pending.remove(&obs.id) {
                 let reward = reward(&previous, obs);
-                updates.push((previous.state, previous.action, reward));
+                updates.push(Experience {
+                    state: previous.state,
+                    action: previous.action,
+                    reward,
+                    next_state: *state,
+                });
                 let transition = Transition {
                     id: &obs.id,
                     state: &previous.state,
@@ -80,18 +95,24 @@ impl RolloutBuffer {
                     lines.extend(line);
                 }
             }
-            self.pending.insert(obs.id.clone(), Pending {
-                state: *state,
-                action: decision.action_index,
-                log_probability: decision.log_probability,
-                value: decision.value_estimate,
-                health: obs.health,
-                hunger: obs.needs.hunger,
-                energy: obs.needs.energy,
-                hostiles: obs.nearby_hostiles,
-                food: obs.food_available,
-                at: now,
-            });
+            self.pending.insert(
+                obs.id.clone(),
+                Pending {
+                    state: *state,
+                    action: decision.action_index,
+                    log_probability: decision.log_probability,
+                    value: decision.value_estimate,
+                    health: obs.health,
+                    hunger: obs.needs.hunger,
+                    energy: obs.needs.energy,
+                    social: obs.needs.social,
+                    wealth: obs.needs.wealth,
+                    comfort: obs.needs.comfort,
+                    hostiles: obs.nearby_hostiles,
+                    food: obs.food_available,
+                    at: now,
+                },
+            );
         }
         if lines.is_empty() {
             return updates;
@@ -115,14 +136,11 @@ impl RolloutBuffer {
 
 fn reward(previous: &Pending, current: &Observation) -> f32 {
     let health = ((current.health - previous.health) / 20.0).clamp(-1.0, 1.0) as f32;
-    let hunger = previous
-        .hunger
-        .zip(current.needs.hunger)
-        .map_or(0.0, |(before, after)| before - after);
-    let energy = previous
-        .energy
-        .zip(current.needs.energy)
-        .map_or(0.0, |(before, after)| before - after);
+    let hunger = relief(previous.hunger, current.needs.hunger);
+    let energy = relief(previous.energy, current.needs.energy);
+    let social = relief(previous.social, current.needs.social);
+    let wealth = relief(previous.wealth, current.needs.wealth);
+    let comfort = relief(previous.comfort, current.needs.comfort);
     let threat = (previous.hostiles as f32 - current.nearby_hostiles as f32).clamp(-1.0, 1.0);
     let light = light_reward(current.current_light);
     let food = if !previous.food && current.food_available {
@@ -130,8 +148,15 @@ fn reward(previous: &Pending, current: &Observation) -> f32 {
     } else {
         0.0
     };
-    (health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light + food)
-        .clamp(-5.0, 5.0)
+    let survival = health * 3.0 + hunger * 2.0 + energy * 2.0 + threat * 0.5 + light + food;
+    let wellbeing = social * 0.5 + wealth * 0.5 + comfort * 0.5;
+    (survival + wellbeing).clamp(-5.0, 5.0)
+}
+
+fn relief(before: Option<f32>, after: Option<f32>) -> f32 {
+    before
+        .zip(after)
+        .map_or(0.0, |(before, after)| before - after)
 }
 
 fn light_reward(light: u8) -> f32 {

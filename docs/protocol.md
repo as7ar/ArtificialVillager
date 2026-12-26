@@ -22,4 +22,4 @@ The resolver validates whether a proposed action is currently executable and der
 
 Burn evaluates a shared 38-64-32 network with a six-logit actor head and a scalar critic head on the CPU. The checkpoint uses Burnpack format and defaults to `models/villager-v5.bpk`.
 
-The model is initialized but untrained. Sampling and value estimates are available, but reward collection, rollout storage, backpropagation, and weight updates are not yet active.
+The engine collects rewards between consecutive observations and updates the network online with actor-critic training.

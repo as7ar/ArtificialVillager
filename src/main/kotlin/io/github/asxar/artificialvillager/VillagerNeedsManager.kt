@@ -33,7 +33,12 @@ class VillagerNeedsManager(plugin: JavaPlugin) {
         data.set(restingKey, PersistentDataType.BYTE, if (resting) 1 else 0)
 
         val social = (1f - nearbyVillagers.coerceIn(0, 4) / 4f).coerceIn(0f, 1f)
-        return VillagerNeeds(hunger, energy, safety, social)
+        val items = villager.inventory.contents.filterNotNull().sumOf { it.amount }
+        val wealth = 1f - (items / 64f).coerceIn(0f, 1f)
+        val feet = villager.location.block
+        val roofed = if (feet.getRelative(0, 2, 0).type.isSolid) 0.5f else 0f
+        val comfort = (1f - roofed - feet.lightLevel / 30f).coerceIn(0f, 1f)
+        return VillagerNeeds(hunger, energy, safety, social, wealth, comfort)
     }
 
     fun hasFood(villager: Villager): Boolean = villager.inventory.contents.any(::isFood)

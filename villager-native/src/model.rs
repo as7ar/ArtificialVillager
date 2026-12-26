@@ -1,7 +1,11 @@
+use crate::neural::{
+    ACTION_EAT, ACTION_GATHER_FOOD, ACTION_REST, ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS,
+    INPUTS, NeuralNetwork,
+};
 use crate::rollout::RolloutBuffer;
-use crate::neural::{ACTION_RETREAT, ACTION_SEEK_LIGHT, ACTIONS, INPUTS, NeuralNetwork};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 pub const PROTOCOL_VERSION: u32 = 4;
 
@@ -169,9 +173,9 @@ impl SharedPolicy {
                 decision
             })
             .collect();
-        let updates = self.rollout.record(observations, &inputs, &decisions);
-        for (state, action, reward) in updates {
-            self.network.learn(&state, action, reward);
+        let experiences = self.rollout.record(observations, &inputs, &decisions);
+        if let Err(error) = self.network.learn(experiences) {
+            warn!(%error, "failed to train policy");
         }
         Ok(decisions)
     }
@@ -577,6 +581,15 @@ mod tests {
         assert_eq!(decision.action, "gather_food");
         assert!(decision.food_target);
         assert_eq!((decision.dx, decision.dz), (1.0, 0.0));
+    }
+
+    #[test]
+    fn observe_is_not_resolved_as_another_action() {
+        let policy = policy("observe");
+        let mut sample = observation();
+        sample.food_available = true;
+        let decision = policy.resolve(&sample, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0);
+        assert_eq!(decision.action, "observe");
     }
 
     #[test]

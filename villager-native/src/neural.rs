@@ -2,11 +2,11 @@ use anyhow::{Context, Result, ensure};
 use burn::{
     module::Module,
     nn::{Linear, LinearConfig},
-    tensor::{Device, Tensor, TensorData},
+    optim::{AdamConfig, GradientsParams, ModuleOptimizer},
+    tensor::{Device, Int, Tensor, TensorData, activation::log_softmax},
 };
 use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{debug, warn};
 
 pub const INPUTS: usize = 38;
 pub const HIDDEN: usize = 64;
@@ -19,6 +19,12 @@ pub const ACTION_RETREAT: usize = 2;
 pub const ACTION_EAT: usize = 3;
 pub const ACTION_REST: usize = 4;
 pub const ACTION_GATHER_FOOD: usize = 5;
+
+const TRAIN_BATCH: usize = 32;
+const LEARNING_RATE: f64 = 3e-4;
+const DISCOUNT: f32 = 0.99;
+const VALUE_COEFFICIENT: f32 = 0.5;
+const ENTROPY_COEFFICIENT: f32 = 0.01;
 
 #[derive(Module, Debug)]
 pub struct VillagerMlp {
@@ -54,16 +60,37 @@ pub struct Prediction {
     pub value: f32,
 }
 
+#[derive(Debug, Clone)]
+pub struct Experience {
+    pub state: [f32; INPUTS],
+    pub action: usize,
+    pub reward: f32,
+    pub next_state: [f32; INPUTS],
+}
+
+impl Experience {
+    fn valid(&self) -> bool {
+        self.action < ACTIONS
+            && self.reward.is_finite()
+            && self
+                .state
+                .iter()
+                .chain(&self.next_state)
+                .all(|v| v.is_finite())
+    }
+}
+
 pub struct NeuralNetwork {
     model: VillagerMlp,
+    optimizer: ModuleOptimizer,
     device: Device,
-    policy: AdaptivePolicy,
-    policy_path: PathBuf,
+    path: PathBuf,
+    experiences: Vec<Experience>,
 }
 
 impl NeuralNetwork {
     pub fn load_or_create(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
+        let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
                 format!("failed to create model directory {}", parent.display())
@@ -71,45 +98,93 @@ impl NeuralNetwork {
         }
 
         let device = Device::flex();
-        let model = VillagerMlp::new(&device);
-        let model = if path.exists() {
+        let model = VillagerMlp::new(&device.clone().autodiff());
+        let exists = path.exists();
+        let model = if exists {
             model
-                .try_load_file(path)
+                .try_load_file(&path)
                 .with_context(|| format!("failed to load Burn model {}", path.display()))?
         } else {
             model
-                .save_file(path)
-                .with_context(|| format!("failed to initialize Burn model {}", path.display()))?;
-            VillagerMlp::new(&device).try_load_file(path)?
         };
 
-        let policy_path = path.with_extension("policy.json");
-        let policy = if policy_path.exists() {
-            let bytes = std::fs::read(&policy_path)?;
-            let policy: AdaptivePolicy = serde_json::from_slice(&bytes)?;
-            ensure!(policy.valid(), "invalid adaptive policy");
-            policy
-        } else {
-            AdaptivePolicy::default()
+        let network = Self {
+            model,
+            optimizer: AdamConfig::new().init(),
+            device,
+            path,
+            experiences: Vec::new(),
         };
-        Ok(Self { model, device, policy, policy_path })
+        if !exists {
+            network.save()?;
+        }
+        Ok(network)
     }
 
-    pub fn learn(&mut self, state: &[f32; INPUTS], action: usize, reward: f32) {
-        let Ok(predictions) = self.predict_batch(&[*state]) else { return; };
-        if !self.policy.update(state, action, reward, &predictions[0].probabilities) {
-            return;
+    pub fn learn(&mut self, experiences: impl IntoIterator<Item = Experience>) -> Result<()> {
+        self.experiences
+            .extend(experiences.into_iter().filter(Experience::valid));
+        if self.experiences.len() < TRAIN_BATCH {
+            return Ok(());
         }
-        if let Err(error) = self.save_policy() {
-            warn!(%error, "failed to save adaptive policy");
+
+        let batch = std::mem::take(&mut self.experiences);
+        self.train(&batch)?;
+        if let Err(error) = self.save() {
+            warn!(%error, "failed to save trained model");
         }
+        Ok(())
     }
 
-    fn save_policy(&self) -> Result<()> {
-        let bytes = serde_json::to_vec(&self.policy)?;
-        let temp = self.policy_path.with_extension("policy.tmp");
-        std::fs::write(&temp, bytes)?;
-        std::fs::rename(temp, &self.policy_path)?;
+    fn train(&mut self, batch: &[Experience]) -> Result<()> {
+        let next_states = batch.iter().map(|e| e.next_state).collect::<Vec<_>>();
+        let targets = self
+            .predict_batch(&next_states)?
+            .iter()
+            .zip(batch)
+            .map(|(next, e)| e.reward + DISCOUNT * next.value)
+            .collect::<Vec<_>>();
+
+        let device = self.device.clone().autodiff();
+        let size = batch.len();
+        let states = batch.iter().flat_map(|e| e.state).collect::<Vec<_>>();
+        let actions = batch.iter().map(|e| e.action as i64).collect::<Vec<_>>();
+        let states = Tensor::<2>::from_data(TensorData::new(states, [size, INPUTS]), &device);
+        let actions = Tensor::<2, Int>::from_data(TensorData::new(actions, [size, 1]), &device);
+        let targets = Tensor::<2>::from_data(TensorData::new(targets, [size, 1]), &device);
+
+        let (logits, values) = self.model.forward(states);
+        let log_probabilities = log_softmax(logits, 1);
+        let advantages = targets - values;
+        let actor_loss = (log_probabilities.clone().gather(1, actions)
+            * advantages.clone().detach())
+        .mean()
+        .neg();
+        let critic_loss = advantages.powf_scalar(2.0).mean();
+        let entropy = (log_probabilities.clone().exp() * log_probabilities)
+            .sum_dim(1)
+            .mean()
+            .neg();
+        let loss = actor_loss + critic_loss * VALUE_COEFFICIENT - entropy * ENTROPY_COEFFICIENT;
+
+        let gradients = GradientsParams::from_grads(loss.backward(), &self.model);
+        self.model = self
+            .optimizer
+            .step(LEARNING_RATE, self.model.clone(), gradients);
+        debug!(size, "trained actor-critic batch");
+        Ok(())
+    }
+
+    fn save(&self) -> Result<()> {
+        let temp = self.path.with_extension("tmp.bpk");
+        if temp.exists() {
+            std::fs::remove_file(&temp)?;
+        }
+        self.model
+            .valid()
+            .save_file(&temp)
+            .with_context(|| format!("failed to save Burn model {}", temp.display()))?;
+        std::fs::rename(&temp, &self.path)?;
         Ok(())
     }
 
@@ -124,7 +199,7 @@ impl NeuralNetwork {
             .collect();
         let data = TensorData::new(values, [inputs.len(), INPUTS]);
         let input = Tensor::<2>::from_data(data, &self.device);
-        let (logits, values) = self.model.forward(input);
+        let (logits, values) = self.model.valid().forward(input);
         let values = values.into_data().try_into_vec::<f32>()?;
         ensure!(
             values.len() == inputs.len() && values.iter().all(|v| v.is_finite()),
@@ -145,67 +220,13 @@ impl NeuralNetwork {
         chunks
             .iter()
             .zip(values)
-            .enumerate()
-            .map(|(index, (chunk, value))| {
+            .map(|(chunk, value)| {
                 Ok(Prediction {
-                    probabilities: self.policy.probabilities(chunk, &inputs[index])?,
+                    probabilities: softmax(chunk)?,
                     value,
                 })
             })
             .collect()
-    }
-}
-
-// Trainable residual policy head over the shared Burn model's logits.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct AdaptivePolicy {
-    weights: Vec<Vec<f32>>,
-    bias: Vec<f32>,
-    updates: u64,
-}
-
-impl Default for AdaptivePolicy {
-    fn default() -> Self {
-        Self {
-            weights: vec![vec![0.0; INPUTS]; ACTIONS],
-            bias: vec![0.0; ACTIONS],
-            updates: 0,
-        }
-    }
-}
-
-impl AdaptivePolicy {
-    fn valid(&self) -> bool {
-        self.weights.len() == ACTIONS
-            && self.bias.len() == ACTIONS
-            && self.weights.iter().all(|row| row.len() == INPUTS && row.iter().all(|v| v.is_finite()))
-            && self.bias.iter().all(|v| v.is_finite())
-    }
-
-    fn probabilities(&self, logits: &[f32], state: &[f32; INPUTS]) -> Result<[f32; ACTIONS]> {
-        ensure!(logits.len() == ACTIONS, "invalid action logit count");
-        let mut adjusted = [0.0; ACTIONS];
-        for (i, value) in adjusted.iter_mut().enumerate() {
-            *value = logits[i] + self.bias[i]
-                + self.weights[i].iter().zip(state).map(|(w, x)| w * x).sum::<f32>();
-        }
-        softmax(&adjusted)
-    }
-
-    fn update(&mut self, state: &[f32; INPUTS], action: usize, reward: f32, probabilities: &[f32; ACTIONS]) -> bool {
-        if action >= ACTIONS || !reward.is_finite() || !state.iter().all(|v| v.is_finite()) {
-            return false;
-        }
-        let rate = 0.001 * reward.clamp(-5.0, 5.0);
-        for (i, probability) in probabilities.iter().enumerate() {
-            let gradient = (if i == action { 1.0 } else { 0.0 }) - probability;
-            self.bias[i] += rate * gradient;
-            for (weight, input) in self.weights[i].iter_mut().zip(state) {
-                *weight += rate * gradient * input;
-            }
-        }
-        self.updates += 1;
-        self.updates % 32 == 0
     }
 }
 
@@ -289,6 +310,32 @@ mod tests {
         let actual = loaded.predict_batch(&input).unwrap();
 
         assert_eq!(expected, actual);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn training_reinforces_rewarded_action_and_persists() {
+        let path = model_path("training");
+        let mut network = NeuralNetwork::load_or_create(&path).unwrap();
+        let state = [0.5; INPUTS];
+        let before = network.predict_batch(&[state]).unwrap().remove(0);
+        let experience = Experience {
+            state,
+            action: ACTION_REST,
+            reward: 5.0,
+            next_state: [0.0; INPUTS],
+        };
+        for _ in 0..10 {
+            network
+                .learn(vec![experience.clone(); TRAIN_BATCH])
+                .unwrap();
+        }
+        let after = network.predict_batch(&[state]).unwrap().remove(0);
+        assert!(after.probabilities[ACTION_REST] > before.probabilities[ACTION_REST]);
+        assert!(after.value > before.value);
+
+        let loaded = NeuralNetwork::load_or_create(&path).unwrap();
+        assert_eq!(loaded.predict_batch(&[state]).unwrap().remove(0), after);
         std::fs::remove_file(path).unwrap();
     }
 }
