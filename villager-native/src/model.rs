@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 const MINIMUM_SHELTER_SCORE: f64 = 8.0;
 
@@ -116,6 +116,8 @@ pub struct EngineRequest {
     pub villagers: Vec<Observation>,
     #[serde(default)]
     pub deaths: Vec<String>,
+    #[serde(default)]
+    pub failures: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -167,6 +169,7 @@ impl SharedPolicy {
         &mut self,
         observations: &[Observation],
         deaths: &[String],
+        failures: &[String],
     ) -> Result<Vec<Decision>> {
         ensure!(
             observations.len() <= 256,
@@ -188,7 +191,7 @@ impl SharedPolicy {
             .collect();
         let experiences = self
             .rollout
-            .record(observations, &inputs, &decisions, deaths);
+            .record(observations, &inputs, &decisions, deaths, failures);
         if let Err(error) = self.network.learn(experiences) {
             warn!(%error, "failed to train policy");
         }
@@ -573,7 +576,7 @@ mod tests {
     fn batch_inference_returns_one_decision_per_villager() {
         let mut policy = policy("batch");
         let observations = vec![observation(), observation()];
-        let decisions = policy.decide_batch(&observations, &[]).unwrap();
+        let decisions = policy.decide_batch(&observations, &[], &[]).unwrap();
 
         assert_eq!(decisions.len(), observations.len());
         assert_eq!(decisions[0].id, observations[0].id);
@@ -670,10 +673,10 @@ mod tests {
         let mut policy = policy("death");
         let sample = observation();
         policy
-            .decide_batch(std::slice::from_ref(&sample), &[])
+            .decide_batch(std::slice::from_ref(&sample), &[], &[])
             .unwrap();
         let decisions = policy
-            .decide_batch(&[], std::slice::from_ref(&sample.id))
+            .decide_batch(&[], std::slice::from_ref(&sample.id), &[])
             .unwrap();
         assert!(decisions.is_empty());
     }

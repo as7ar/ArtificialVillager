@@ -55,12 +55,17 @@ class ArtificialVillager : JavaPlugin() {
         val observations = observer.collect(server.worlds, batchSize)
         val deaths = villagerAiController.drainDeaths()
         if (observations.isEmpty() && deaths.isEmpty()) return
+        val failures = actionController.drainFailures()
 
         val observationsById = observations.associateBy { it.id }
         engineClient.decide(
             observations,
             deaths,
-            onFailure = { villagerAiController.restoreDeaths(deaths) }
+            failures,
+            onFailure = {
+                villagerAiController.restoreDeaths(deaths)
+                server.scheduler.runTask(this, Runnable { actionController.restoreFailures(failures) })
+            }
         ) { decisions ->
             if (!running.get()) return@decide
             decisions.forEach { decision ->

@@ -1,6 +1,6 @@
-# Neural inference protocol v5
+# Neural inference protocol v6
 
-Protocol version: `5`. Every request and response includes the numeric `protocolVersion` field. The engine rejects unsupported versions, and the plugin rejects mismatched versions.
+Protocol version: `6`. Every request and response includes the numeric `protocolVersion` field. The engine rejects unsupported versions, and the plugin rejects mismatched versions.
 
 Transport: TCP on localhost by default. Encoding: UTF-8 JSON Lines. One request line receives one response line. The plugin opens a short-lived connection per observation batch.
 
@@ -13,6 +13,8 @@ Nullable needs are paired with availability flags in the model input so unknown 
 The request also carries `deaths`, the UUIDs of villagers that died or transformed since the last request. Their pending decision ends the episode with a reward of -5.
 
 Observations include the direction and distance of the nearest villager within 16 blocks for `socialize`.
+
+The request also carries `failures`, the UUIDs of villagers whose last decision could not be executed (missing food, unsafe destination or no path). The pending transition gets an extra reward of -0.25.
 
 ## Decision response
 

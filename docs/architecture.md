@@ -17,7 +17,7 @@ The Rust process must never call Bukkit APIs or receive mutable access to the Mi
 
 1. The plugin collects a bounded batch of loaded villagers.
 2. Each observation includes the villager UUID, location, health, current light, four directional light samples, nearby hostile count and direction, time of day, and the best nearby shelter candidate. A valid HOME memory location is checked first.
-3. The plugin sends the batch to the Rust engine over TCP with protocol version `5`; the engine rejects unsupported versions before inference.
+3. The plugin sends the batch to the Rust engine over TCP with protocol version `6`; the engine rejects unsupported versions before inference.
 4. Rust normalizes each observation into a fixed 42-feature vector.
 5. Burn evaluates the entire batch with a shared multilayer perceptron.
 6. The model returns probabilities for observe, seek-light, retreat, eat, rest, gather-food, and socialize.

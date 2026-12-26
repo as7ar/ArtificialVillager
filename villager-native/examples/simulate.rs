@@ -91,7 +91,7 @@ fn main() -> Result<()> {
                 .collect::<Vec<_>>()
         } else {
             policy
-                .decide_batch(&observations, &deaths)?
+                .decide_batch(&observations, &deaths, &[])?
                 .into_iter()
                 .map(|decision| decision.action)
                 .collect()

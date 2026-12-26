@@ -78,6 +78,7 @@ pub struct Experience {
     pub reward: f32,
     pub next_state: [f32; INPUTS],
     pub done: bool,
+    pub failed: bool,
 }
 
 impl Experience {
@@ -97,6 +98,7 @@ impl Experience {
 struct Metrics {
     transitions: usize,
     deaths: usize,
+    failures: usize,
     mean_reward: f32,
     mean_light: f32,
     action_counts: [usize; ACTIONS],
@@ -226,6 +228,7 @@ impl NeuralNetwork {
         let metrics = Metrics {
             transitions: size,
             deaths: batch.iter().filter(|e| e.done).count(),
+            failures: batch.iter().filter(|e| e.failed).count(),
             mean_reward: batch.iter().map(|e| e.reward).sum::<f32>() / size as f32,
             mean_light: batch.iter().map(|e| e.state[0] * 15.0).sum::<f32>() / size as f32,
             action_counts,
@@ -456,6 +459,7 @@ mod tests {
             reward: 5.0,
             next_state: [0.0; INPUTS],
             done: false,
+            failed: false,
         };
         for _ in 0..10 {
             network
